@@ -82,30 +82,46 @@ class _FaceVerifyScreenState extends State<FaceVerifyScreen> {
       orElse: () => cameras.first,
     );
 
-    final controller = CameraController(
-      frontCamera,
-      ResolutionPreset.medium,
-      enableAudio: false,
-      imageFormatGroup: ImageFormatGroup.nv21,
-    );
+    Object? lastError;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      if (!mounted) return;
+      if (attempt > 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      } else {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
 
-    try {
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
+      final controller = CameraController(
+        frontCamera,
+        ResolutionPreset.medium,
+        enableAudio: false,
+        imageFormatGroup: ImageFormatGroup.nv21,
+      );
+
+      try {
+        await controller.initialize();
+        if (!mounted) {
+          await controller.dispose();
+          return;
+        }
+        _cameraController = controller;
+        _cameraDescription = frontCamera;
+        _guideMessage = 'Đưa khuôn mặt vào khung oval';
+        await controller.startImageStream(_processCameraImage);
+        if (mounted) setState(() {});
         return;
+      } catch (e) {
+        lastError = e;
+        try {
+          await controller.dispose();
+        } catch (_) {}
       }
-      _cameraController = controller;
-      _cameraDescription = frontCamera;
-      _guideMessage = 'Đưa khuôn mặt vào khung oval';
-      await controller.startImageStream(_processCameraImage);
-      setState(() {});
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _guideMessage = 'Lỗi khởi tạo camera: $e';
-        });
-      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _guideMessage = 'Lỗi khởi tạo camera: $lastError';
+      });
     }
   }
 
@@ -215,6 +231,7 @@ class _FaceVerifyScreenState extends State<FaceVerifyScreen> {
         }
       }
 
+      await _releaseCamera();
       if (mounted) {
         Navigator.of(context).pop(
           FaceVerifyResult(
@@ -233,9 +250,26 @@ class _FaceVerifyScreenState extends State<FaceVerifyScreen> {
     }
   }
 
+  Future<void> _releaseCamera() async {
+    final controller = _cameraController;
+    _cameraController = null;
+    if (controller == null) return;
+    if (mounted) setState(() {});
+    try {
+      if (controller.value.isStreamingImages) {
+        await controller.stopImageStream();
+      }
+    } catch (_) {}
+    try {
+      await controller.dispose();
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
-    _cameraController?.dispose();
+    final controller = _cameraController;
+    _cameraController = null;
+    controller?.dispose();
     _faceDetector.close();
     super.dispose();
   }

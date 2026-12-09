@@ -60,29 +60,43 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       orElse: () => cameras.first,
     );
 
-    final controller = CameraController(
-      backCamera,
-      ResolutionPreset.medium,
-      enableAudio: false,
-      imageFormatGroup: ImageFormatGroup.nv21,
-    );
+    Object? lastError;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      if (!mounted) return;
+      await Future<void>.delayed(
+        Duration(milliseconds: attempt == 0 ? 150 : 400),
+      );
 
-    try {
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
+      final controller = CameraController(
+        backCamera,
+        ResolutionPreset.medium,
+        enableAudio: false,
+        imageFormatGroup: ImageFormatGroup.nv21,
+      );
+
+      try {
+        await controller.initialize();
+        if (!mounted) {
+          await controller.dispose();
+          return;
+        }
+        _cameraController = controller;
+        _cameraDescription = backCamera;
+        await controller.startImageStream(_processCameraImage);
+        if (mounted) setState(() {});
         return;
+      } catch (e) {
+        lastError = e;
+        try {
+          await controller.dispose();
+        } catch (_) {}
       }
-      _cameraController = controller;
-      _cameraDescription = backCamera;
-      await controller.startImageStream(_processCameraImage);
-      setState(() {});
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _statusMessage = 'Lỗi khởi tạo camera: $e';
-        });
-      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _statusMessage = 'Lỗi khởi tạo camera: $lastError';
+      });
     }
   }
 
@@ -122,7 +136,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         }
 
         _hasCompleted = true;
-        await _cameraController?.stopImageStream();
+        await _releaseCamera();
         if (mounted) {
           Navigator.of(context).pop(session);
         }
@@ -150,6 +164,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       final session = QrSession.tryParse(raw);
       if (session != null && !session.isExpired) {
         _hasCompleted = true;
+        await _releaseCamera();
+        if (!mounted) return;
         Navigator.of(context).pop(session);
         return;
       } else if (session != null && session.isExpired) {
@@ -163,9 +179,26 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     });
   }
 
+  Future<void> _releaseCamera() async {
+    final controller = _cameraController;
+    _cameraController = null;
+    if (controller == null) return;
+    if (mounted) setState(() {});
+    try {
+      if (controller.value.isStreamingImages) {
+        await controller.stopImageStream();
+      }
+    } catch (_) {}
+    try {
+      await controller.dispose();
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
-    _cameraController?.dispose();
+    final controller = _cameraController;
+    _cameraController = null;
+    controller?.dispose();
     _barcodeScanner.close();
     super.dispose();
   }

@@ -86,6 +86,10 @@ class _CheckinTabState extends State<CheckinTab> {
         return;
       }
 
+      // Chờ camera QR giải phóng hoàn toàn trước khi mở camera trước
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (!mounted) return;
+
       // Bước 2: Xác thực khuôn mặt bằng Google ML Kit Face Detection
       final faceResult = await Navigator.of(context).push<FaceVerifyResult>(
         MaterialPageRoute(
