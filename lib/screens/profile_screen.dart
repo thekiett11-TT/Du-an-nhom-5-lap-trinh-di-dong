@@ -270,7 +270,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.numbers),
-                  title: const Text('Mã sinh viên / nhân sự'),
+                  title: const Text('Mã nhân sự'),
                   subtitle: Text(widget.user.studentCode),
                 ),
                 const Divider(height: 1),

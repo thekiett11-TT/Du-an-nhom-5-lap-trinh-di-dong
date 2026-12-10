@@ -48,12 +48,16 @@ class _FaceVerifyScreenState extends State<FaceVerifyScreen> {
     ),
   );
 
+  static const int _requiredStableFrames = 5;
+
   CameraController? _cameraController;
   CameraDescription? _cameraDescription;
   bool _isBusy = false;
   bool _isCapturing = false;
   bool _permissionDenied = false;
   bool _faceReady = false;
+  int _stableFrames = 0;
+  DateTime _lastProcessedAt = DateTime.fromMillisecondsSinceEpoch(0);
   String _guideMessage = 'Đang khởi động camera...';
 
   @override
@@ -134,7 +138,11 @@ class _FaceVerifyScreenState extends State<FaceVerifyScreen> {
 
   Future<void> _processCameraImage(CameraImage image) async {
     if (_isBusy || _isCapturing || _cameraDescription == null) return;
+    final now = DateTime.now();
+    if (now.difference(_lastProcessedAt).inMilliseconds < 250) return;
+
     _isBusy = true;
+    _lastProcessedAt = now;
 
     try {
       final inputImage = MlKitHelper.inputImageFromCameraImage(
@@ -144,32 +152,52 @@ class _FaceVerifyScreenState extends State<FaceVerifyScreen> {
       if (inputImage == null) return;
 
       final faces = await _faceDetector.processImage(inputImage);
-      if (!mounted) return;
+      if (!mounted || _isCapturing) return;
 
       if (faces.isEmpty) {
         setState(() {
           _faceReady = false;
+          _stableFrames = 0;
           _guideMessage = 'Không thấy khuôn mặt. Đưa mặt vào giữa khung.';
         });
       } else if (faces.length > 1) {
         setState(() {
           _faceReady = false;
+          _stableFrames = 0;
           _guideMessage = 'Phát hiện nhiều khuôn mặt. Chỉ 1 người trong khung.';
         });
       } else {
-        final poseIssue = MlKitHelper.validateFacePose(faces.first);
-        if (poseIssue != null) {
+        final face = faces.first;
+        final imageSize = Size(image.width.toDouble(), image.height.toDouble());
+        final framingIssue = MlKitHelper.validateFaceFraming(face, imageSize);
+        final poseIssue = MlKitHelper.validateFacePose(face);
+        final issue = framingIssue ?? poseIssue;
+
+        if (issue != null) {
           setState(() {
             _faceReady = false;
-            _guideMessage = poseIssue;
+            _stableFrames = 0;
+            _guideMessage = issue;
           });
         } else {
-          setState(() {
-            _faceReady = true;
-            _guideMessage = widget.isRegistration
-                ? 'Khuôn mặt rõ nét! Nhấn nút để lưu ảnh.'
-                : 'Đã nhận diện khuôn mặt! Nhấn nút để điểm danh.';
-          });
+          final nextStable = _stableFrames + 1;
+          if (nextStable >= _requiredStableFrames) {
+            setState(() {
+              _faceReady = true;
+              _stableFrames = _requiredStableFrames;
+              _guideMessage = widget.isRegistration
+                  ? 'Đang tự động chụp & lưu khuôn mặt...'
+                  : 'Đang tự động xác thực khuôn mặt...';
+            });
+            await _captureAndVerify();
+          } else {
+            setState(() {
+              _faceReady = true;
+              _stableFrames = nextStable;
+              _guideMessage =
+                  'Giữ yên khuôn mặt... ($nextStable/$_requiredStableFrames)';
+            });
+          }
         }
       }
     } catch (_) {
@@ -191,7 +219,11 @@ class _FaceVerifyScreenState extends State<FaceVerifyScreen> {
     });
 
     try {
-      await controller.stopImageStream();
+      if (controller.value.isStreamingImages) {
+        await controller.stopImageStream();
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+      }
+      if (!mounted) return;
       final xFile = await controller.takePicture();
 
       final inputImage = InputImage.fromFilePath(xFile.path);
@@ -200,20 +232,22 @@ class _FaceVerifyScreenState extends State<FaceVerifyScreen> {
       if (!mounted) return;
 
       if (faces.isEmpty) {
-        await controller.startImageStream(_processCameraImage);
+        await _restartStreamSafely(controller);
         setState(() {
           _isCapturing = false;
           _faceReady = false;
+          _stableFrames = 0;
           _guideMessage = 'Không nhận diện được khuôn mặt trong ảnh chụp. Thử lại!';
         });
         return;
       }
 
       if (faces.length > 1) {
-        await controller.startImageStream(_processCameraImage);
+        await _restartStreamSafely(controller);
         setState(() {
           _isCapturing = false;
           _faceReady = false;
+          _stableFrames = 0;
           _guideMessage = 'Có nhiều hơn 1 khuôn mặt. Vui lòng chụp 1 mình!';
         });
         return;
@@ -274,13 +308,27 @@ class _FaceVerifyScreenState extends State<FaceVerifyScreen> {
         );
       }
     } catch (e) {
+      await _restartStreamSafely(controller);
       if (mounted) {
         setState(() {
           _isCapturing = false;
-          _guideMessage = 'Lỗi khi chụp ảnh: $e';
+          _faceReady = false;
+          _stableFrames = 0;
+          _guideMessage = 'Sự cố camera tạm thời, đang thử lại... ($e)';
         });
       }
     }
+  }
+
+  Future<void> _restartStreamSafely(CameraController controller) async {
+    try {
+      if (mounted &&
+          _cameraController == controller &&
+          controller.value.isInitialized &&
+          !controller.value.isStreamingImages) {
+        await controller.startImageStream(_processCameraImage);
+      }
+    } catch (_) {}
   }
 
   Future<void> _releaseCamera() async {
@@ -367,13 +415,30 @@ class _FaceVerifyScreenState extends State<FaceVerifyScreen> {
                     color: Colors.black.withValues(alpha: 0.72),
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Text(
-                    _guideMessage,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: _faceReady ? Colors.greenAccent : Colors.white,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _guideMessage,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: _faceReady ? Colors.greenAccent : Colors.white,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (_stableFrames > 0 && !_isCapturing) ...[
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: LinearProgressIndicator(
+                            value: _stableFrames / _requiredStableFrames,
+                            minHeight: 6,
+                            backgroundColor: Colors.white24,
+                            color: Colors.greenAccent,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
                 const SizedBox(height: 16),

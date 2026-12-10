@@ -143,4 +143,25 @@ class MlKitHelper {
     }
     return null;
   }
+
+  /// Kiểm tra khuôn mặt nằm gọn và đủ lớn trong khung hình.
+  static String? validateFaceFraming(Face face, Size imageSize) {
+    final shortSide = min(imageSize.width, imageSize.height);
+    if (shortSide <= 0) return null;
+
+    final box = face.boundingBox;
+    if (box.width < shortSide * 0.22) {
+      return 'Đưa khuôn mặt lại gần camera hơn';
+    }
+    if (box.width > shortSide * 0.88) {
+      return 'Đưa khuôn mặt ra xa camera một chút';
+    }
+
+    final centerX = box.center.dx / imageSize.width;
+    final centerY = box.center.dy / imageSize.height;
+    if (centerX < 0.15 || centerX > 0.85 || centerY < 0.15 || centerY > 0.85) {
+      return 'Đưa khuôn mặt vào chính giữa khung oval';
+    }
+    return null;
+  }
 }
