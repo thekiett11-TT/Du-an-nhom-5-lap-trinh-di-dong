@@ -83,6 +83,12 @@ class MlKitHelper {
     final noseToMouth = dist(nose, bottomMouth);
     final leftEyeToMouth = dist(leftEye, leftMouth);
     final rightEyeToMouth = dist(rightEye, rightMouth);
+    final boxRatio = face.boundingBox.height > 0
+        ? face.boundingBox.width / face.boundingBox.height
+        : 0.0;
+    final eyeToBoxWidth = face.boundingBox.width > 0
+        ? eyeDist / face.boundingBox.width
+        : 0.0;
 
     return [
       mouthWidth / eyeDist,
@@ -91,22 +97,28 @@ class MlKitHelper {
       noseToMouth / eyeDist,
       leftEyeToMouth / eyeDist,
       rightEyeToMouth / eyeDist,
+      boxRatio,
+      eyeToBoxWidth,
     ];
   }
 
-  /// Compares two geometric face signatures. Returns true if within tolerance.
+  /// Compares two geometric face signatures. Returns true only when both are valid and within tolerance.
   static bool isFaceSignatureMatch(
     List<double>? saved,
     List<double>? current, {
-    double maxMeanDiff = 0.22,
+    double maxMeanDiff = 0.14,
+    double maxSingleDiff = 0.25,
   }) {
     if (saved == null || current == null || saved.length != current.length) {
-      // If landmarks were partially occluded, fallback to ML Kit face detection pass.
-      return true;
+      return false;
     }
     double totalDiff = 0;
     for (int i = 0; i < saved.length; i++) {
-      totalDiff += (saved[i] - current[i]).abs();
+      final diff = (saved[i] - current[i]).abs();
+      if (diff > maxSingleDiff) {
+        return false;
+      }
+      totalDiff += diff;
     }
     final meanDiff = totalDiff / saved.length;
     return meanDiff <= maxMeanDiff;

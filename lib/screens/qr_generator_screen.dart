@@ -16,7 +16,7 @@ class QrGeneratorScreen extends StatefulWidget {
 
 class _QrGeneratorScreenState extends State<QrGeneratorScreen> {
   final _titleController = TextEditingController(
-    text: 'Điểm danh Buổi học hôm nay',
+    text: 'Điểm danh chấm công hôm nay',
   );
   int _validMinutes = 60;
   late QrSession _currentSession;
@@ -73,7 +73,7 @@ class _QrGeneratorScreenState extends State<QrGeneratorScreen> {
           TextField(
             controller: _titleController,
             decoration: const InputDecoration(
-              labelText: 'Tên buổi / Lớp học',
+              labelText: 'Nhập',
               prefixIcon: Icon(Icons.class_outlined),
               border: OutlineInputBorder(),
             ),

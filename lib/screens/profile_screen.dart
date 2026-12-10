@@ -6,7 +6,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models/user_account.dart';
 import '../services/auth_storage_service.dart';
-import '../services/mlkit_helper.dart';
+import '../services/face_recognition_service.dart';
 import 'face_verify_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -104,7 +104,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
         return;
       }
 
-      final sig = MlKitHelper.extractFaceSignature(faces.first);
+      final sig = await FaceRecognitionService.instance.extractEmbedding(
+        File(picked.path),
+        faces.first,
+      );
       final updated = await _storage.saveUserFacePhoto(
         user: widget.user,
         sourceFile: File(picked.path),

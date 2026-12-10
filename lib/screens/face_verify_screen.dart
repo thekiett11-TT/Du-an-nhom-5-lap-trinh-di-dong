@@ -1,17 +1,24 @@
+import 'dart:io';
+
 import 'package:camera/camera.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../services/face_recognition_service.dart';
 import '../services/mlkit_helper.dart';
 
 class FaceVerifyResult {
   final String photoPath;
   final List<double>? faceSignature;
+  final bool matched;
+  final String? failureReason;
 
   const FaceVerifyResult({
     required this.photoPath,
     this.faceSignature,
+    this.matched = true,
+    this.failureReason,
   });
 }
 
@@ -212,21 +219,47 @@ class _FaceVerifyScreenState extends State<FaceVerifyScreen> {
         return;
       }
 
-      final signature = MlKitHelper.extractFaceSignature(faces.first);
+      final embedding = await FaceRecognitionService.instance.extractEmbedding(
+        File(xFile.path),
+        faces.first,
+      );
 
-      if (!widget.isRegistration && widget.expectedSignature != null) {
-        final matched = MlKitHelper.isFaceSignatureMatch(
-          widget.expectedSignature,
-          signature,
+      if (!widget.isRegistration) {
+        if (widget.expectedSignature == null ||
+            widget.expectedSignature!.length != FaceRecognitionService.embeddingSize) {
+          await _releaseCamera();
+          if (mounted) {
+            Navigator.of(context).pop(
+              FaceVerifyResult(
+                photoPath: xFile.path,
+                faceSignature: embedding,
+                matched: false,
+                failureReason:
+                    'Hồ sơ chưa có dữ liệu MobileFaceNet hợp lệ. Vui lòng chụp lại ảnh khuôn mặt trong Hồ sơ.',
+              ),
+            );
+          }
+          return;
+        }
+
+        final similarity = FaceRecognitionService.instance.cosineSimilarity(
+          widget.expectedSignature!,
+          embedding,
         );
+        final matched = similarity >= FaceRecognitionService.defaultThreshold;
         if (!matched) {
-          await controller.startImageStream(_processCameraImage);
-          setState(() {
-            _isCapturing = false;
-            _faceReady = false;
-            _guideMessage =
-                'Khuôn mặt không khớp với ảnh đã đăng ký! Vui lòng thử lại.';
-          });
+          await _releaseCamera();
+          if (mounted) {
+            Navigator.of(context).pop(
+              FaceVerifyResult(
+                photoPath: xFile.path,
+                faceSignature: embedding,
+                matched: false,
+                failureReason:
+                    'Khuôn mặt không khớp với ảnh hồ sơ (độ tương đồng ${(similarity * 100).toStringAsFixed(1)}% < yêu cầu ${(FaceRecognitionService.defaultThreshold * 100).toStringAsFixed(0)}%).',
+              ),
+            );
+          }
           return;
         }
       }
@@ -236,7 +269,7 @@ class _FaceVerifyScreenState extends State<FaceVerifyScreen> {
         Navigator.of(context).pop(
           FaceVerifyResult(
             photoPath: xFile.path,
-            faceSignature: signature,
+            faceSignature: embedding,
           ),
         );
       }

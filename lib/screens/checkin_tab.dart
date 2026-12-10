@@ -6,6 +6,7 @@ import '../models/attendance_record.dart';
 import '../models/qr_session.dart';
 import '../models/user_account.dart';
 import '../services/auth_storage_service.dart';
+import 'attendance_failed_screen.dart';
 import 'attendance_success_screen.dart';
 import 'face_verify_screen.dart';
 import 'qr_scanner_screen.dart';
@@ -101,6 +102,21 @@ class _CheckinTabState extends State<CheckinTab> {
         ),
       );
       if (faceResult == null || !mounted) return;
+
+      if (!faceResult.matched) {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => AttendanceFailedScreen(
+              user: widget.user,
+              session: session,
+              reason: faceResult.failureReason ??
+                  'Khuôn mặt không khớp với ảnh hồ sơ đã đăng ký.',
+              capturedPhotoPath: faceResult.photoPath,
+            ),
+          ),
+        );
+        return;
+      }
 
       // Bước 3: Lưu ảnh điểm danh & ghi nhận kết quả
       final savedPhotoPath = await _storage.saveCheckInPhoto(
