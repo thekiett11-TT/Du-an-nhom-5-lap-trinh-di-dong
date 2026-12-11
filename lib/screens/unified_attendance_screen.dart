@@ -22,10 +22,10 @@ enum _PipelineStage {
   tier3Syncing,
 }
 
-/// Màn hình chính điều phối mô hình Xác thực Đa lớp Liên kết (Unified Multi-Factor Attendance Pipeline):
-/// - Tầng 1: Kiểm tra bối cảnh ngầm (GPS/Wi-Fi + Device ID) + Quét QR/Barcode
-/// - Tầng 2: Điều phối động giữa Khuôn mặt AI (Nhánh 1) và Mã PIN 4 số (Nhánh 2 / Dự phòng / Bảo mật kép)
-/// - Tầng 3: Gắn kết dữ liệu ngữ cảnh (Context Binding) & Đồng bộ Offline-First (pending -> synced)
+/// Màn hình chính điều phối mô hình Xác thực Đa lớp Liên kết 3 tầng:
+/// - Tầng 1: Kiểm tra bối cảnh ngầm (GPS/Wi-Fi + Device ID) + Quét QR/Barcode thẻ
+/// - Tầng 2: Điều phối động giữa Khuôn mặt AI (Nhánh 1) và Mã 4 số lấy từ Quản lý (Nhánh 2)
+/// - Tầng 3: Ghi nhận Vào/Ra ca, gắn kết Context Binding & đồng bộ Offline-First
 class UnifiedAttendanceScreen extends StatefulWidget {
   final UserAccount currentUser;
   final VoidCallback? onGoToProfile;
@@ -52,11 +52,12 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
 
   _PipelineStage _stage = _PipelineStage.tier1Identify;
 
-  // Dữ liệu sau Điểm nối 1 (Quét QR/Barcode -> Tra cứu Local Cache)
+  // Dữ liệu sau Điểm nối 1
   ScanIdentifyResult? _scanResult;
   UserAccount? _identifiedUser;
+  String _selectedCheckType = AttendanceRecord.checkTypeIn;
 
-  // Dữ liệu sau Điểm nối 2 (Face AI / PIN Fallback / Bảo mật kép)
+  // Dữ liệu sau Điểm nối 2
   FaceVerifyResult? _verifiedFaceResult;
   String? _routingNotice;
   String _pinInput = '';
@@ -79,15 +80,18 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
     setState(() => _loadingContext = true);
     final config = await _storage.getConfig();
     final ctxStatus = await _contextService.evaluateContext(config);
+    final recommended = await _storage.getRecommendedCheckType(
+      widget.currentUser.username,
+    );
     if (!mounted) return;
     setState(() {
       _config = config;
       _contextStatus = ctxStatus;
+      _selectedCheckType = recommended;
       _loadingContext = false;
     });
   }
 
-  /// Tầng 1 -> Điểm nối 1: Mở camera quét QR phiên hoặc QR/Barcode thẻ nhân viên.
   Future<void> _startQrOrBarcodeScan() async {
     final result = await Navigator.of(context).push<ScanIdentifyResult>(
       MaterialPageRoute(builder: (_) => const QrScannerScreen()),
@@ -96,7 +100,6 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
     await _resolveIdentifiedUserAndRoute(result);
   }
 
-  /// Tiện ích test nhanh trên 1 máy: định danh trực tiếp bằng thẻ của tài khoản đang đăng nhập.
   Future<void> _quickIdentifyCurrentUser() async {
     final raw = ScannerService.buildEmployeeCardPayload(
       widget.currentUser.studentCode,
@@ -109,7 +112,7 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
     await _resolveIdentifiedUserAndRoute(parsed);
   }
 
-  /// Điểm nối 1: Từ chuỗi QR/Barcode -> truy vấn Local Cache -> tự động điều phối Tầng 2.
+  /// Điểm nối 1: Tra cứu Local Cache -> kiểm tra khóa tài khoản -> điều phối Face AI / Mã 4 số.
   Future<void> _resolveIdentifiedUserAndRoute(
     ScanIdentifyResult scanResult,
   ) async {
@@ -123,7 +126,7 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Không tìm thấy nhân sự mang mã "${scanResult.scannedEmployeeCode}" trong bộ nhớ cục bộ!',
+              'Không tìm thấy tài khoản mang mã "${scanResult.scannedEmployeeCode}"!',
             ),
             backgroundColor: Colors.red,
           ),
@@ -137,23 +140,23 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
 
     if (!mounted) return;
 
-    // Kiểm tra chống điểm danh trùng trong cùng 1 phiên QR
-    final alreadyCheckedIn = await _storage.hasCheckedInSession(
-      targetUser.username,
-      scanResult.session.sessionId,
-    );
-    if (!mounted) return;
-    if (alreadyCheckedIn) {
+    // Chặn điểm danh nếu tài khoản đang bị Admin khóa
+    if (targetUser.isLocked) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '${targetUser.fullName} (${targetUser.studentCode}) đã điểm danh phiên "${scanResult.session.title}" trước đó rồi!',
+            'Tài khoản ${targetUser.fullName} (${targetUser.studentCode}) đang bị Admin khóa, không thể chấm công!',
           ),
-          backgroundColor: Colors.orange,
+          backgroundColor: Colors.red.shade700,
         ),
       );
       return;
     }
+
+    final recommendedType = await _storage.getRecommendedCheckType(
+      targetUser.username,
+    );
+    if (!mounted) return;
 
     final hasValidFace = targetUser.hasFaceEmbedding &&
         targetUser.faceImagePath != null &&
@@ -162,6 +165,7 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
     setState(() {
       _scanResult = scanResult;
       _identifiedUser = targetUser;
+      _selectedCheckType = recommendedType;
       _verifiedFaceResult = null;
       _pinInput = '';
       _pinError = null;
@@ -170,16 +174,15 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
       if (hasValidFace) {
         _stage = _PipelineStage.tier2Face;
         _routingNotice = _isDualFactorRequired
-            ? 'Bảo mật kép đang BẬT: Cần xác thực Khuôn mặt AI trước, sau đó nhập mã PIN 4 số.'
-            : 'Đã tìm thấy vector khuôn mặt trong Local Cache -> Ưu tiên Nhánh 1 (Khuôn mặt AI).';
+            ? 'Bảo mật kép đang BẬT: Cần xác thực Khuôn mặt AI trước, sau đó nhập mã 4 số từ Quản lý.'
+            : 'Đã nhận diện tài khoản -> Ưu tiên Nhánh 1 (Khuôn mặt AI), dự phòng mã 4 số từ Quản lý.';
       } else {
         _stage = _PipelineStage.tier2Pin;
         _routingNotice =
-            'Nhân sự chưa đăng ký khuôn mặt -> Tự động điều phối sang Nhánh 2 (Mã PIN 4 số).';
+            'Tài khoản chưa đăng ký khuôn mặt -> Vui lòng liên hệ Quản lý lấy mã 4 số để xác thực chủ tài khoản.';
       }
     });
 
-    // Tự động mở camera trước ngay khi định danh xong và có dữ liệu khuôn mặt
     if (hasValidFace) {
       await Future<void>.delayed(const Duration(milliseconds: 300));
       if (mounted && _stage == _PipelineStage.tier2Face) {
@@ -188,7 +191,6 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
     }
   }
 
-  /// Tầng 2 - Nhánh 1: Xác thực khuôn mặt AI có hỗ trợ Fallback sang PIN sau 5 giây hoặc 3 lần lỗi.
   Future<void> _runFaceVerification() async {
     final user = _identifiedUser;
     final scan = _scanResult;
@@ -209,14 +211,13 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
 
     if (faceResult == null || !mounted) return;
 
-    // Điểm nối 2: Người dùng chọn chuyển sang PIN dự phòng (hoặc sau 3 lần lỗi / 5s timeout)
     if (faceResult.fallbackToPinRequested) {
       setState(() {
         _stage = _PipelineStage.tier2Pin;
         _pinInput = '';
         _pinError = null;
         _routingNotice =
-            'Đã kích hoạt cơ chế Fallback: Chuyển từ Khuôn mặt AI sang Nhánh 2 (Mã PIN 4 số).';
+            'Không thể quét khuôn mặt -> Hãy lấy mã 4 số từ tài khoản Quản lý để nhập xác thực bên dưới.';
       });
       return;
     }
@@ -237,7 +238,7 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
               setState(() {
                 _stage = _PipelineStage.tier2Pin;
                 _routingNotice =
-                    'Chuyển sang xác thực dự phòng bằng mã PIN 4 số.';
+                    'Nhập mã 4 số được Quản lý cấp để xác thực chủ tài khoản.';
               });
             },
           ),
@@ -246,24 +247,21 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
       return;
     }
 
-    // Khuôn mặt khớp thành công!
     setState(() {
       _verifiedFaceResult = faceResult;
     });
 
-    // Kiểm tra chế độ Bảo mật kép (vừa Face AI vừa PIN 4 số)
     if (_isDualFactorRequired) {
       setState(() {
         _stage = _PipelineStage.tier2Pin;
         _pinInput = '';
         _pinError = null;
         _routingNotice =
-            'Bước 1/2 (Khuôn mặt AI) đạt ${(faceResult.confidenceScore * 100).toStringAsFixed(1)}%. Vui lòng nhập thêm mã PIN 4 số để hoàn tất Bảo mật kép!';
+            'Bước 1/2 (Khuôn mặt AI) đạt ${(faceResult.confidenceScore * 100).toStringAsFixed(1)}%. Nhập thêm mã 4 số lấy từ Quản lý để hoàn tất Bảo mật kép!';
       });
       return;
     }
 
-    // Hoàn tất Tầng 3 với phương thức FACE_ID
     await _finalizeTier3Attendance(
       verifyMethod: AttendanceRecord.verifyFaceId,
       confidenceScore: faceResult.confidenceScore,
@@ -305,12 +303,11 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
         _pinWrongCount++;
         _pinInput = '';
         _pinError =
-            'Mã PIN không chính xác (sai $_pinWrongCount lần). Vui lòng thử lại!';
+            'Mã 4 số không chính xác (sai $_pinWrongCount lần). Vui lòng kiểm tra lại với Quản lý!';
       });
       return;
     }
 
-    // Nếu trước đó đã khớp Face AI -> Bảo mật kép (FACE_AND_PIN)
     final isDual = _verifiedFaceResult != null && _verifiedFaceResult!.matched;
     await _finalizeTier3Attendance(
       verifyMethod: isDual
@@ -322,7 +319,6 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
     );
   }
 
-  /// Tầng 3: Đóng gói Context Binding (Điểm nối 3) & lưu Offline-First (Điểm nối 4).
   Future<void> _finalizeTier3Attendance({
     required String verifyMethod,
     required double confidenceScore,
@@ -358,6 +354,7 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
         timestamp: DateTime.now(),
         checkInPhotoPath: savedPhotoPath,
         faceMatched: faceMatched,
+        checkType: _selectedCheckType,
         identifyMethod: scan.identifyMethod,
         verifyMethod: verifyMethod,
         confidenceScore: confidenceScore,
@@ -404,7 +401,7 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Điểm danh Đa lớp (3 Tầng)'),
+        title: const Text('Chấm công Đa lớp (3 Tầng)'),
         actions: [
           if (_stage != _PipelineStage.tier1Identify)
             IconButton(
@@ -418,9 +415,9 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           _buildPipelineStepper(colorScheme),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           _buildContextBanner(colorScheme),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           if (_stage == _PipelineStage.tier1Identify)
             _buildTier1Section(colorScheme),
           if (_stage == _PipelineStage.tier2Face)
@@ -562,9 +559,9 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 5),
             Text(
-              '• ${ctx.wifiStatusLabel}\n• ${ctx.gpsStatusLabel}\n• Thiết bị: ${ctx.deviceId}',
+              '• ${ctx.wifiStatusLabel}\n• ${ctx.gpsStatusLabel}',
               style: TextStyle(
                 fontSize: 12,
                 color: colorScheme.onSurfaceVariant,
@@ -573,6 +570,27 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildCheckTypeSelector() {
+    return SegmentedButton<String>(
+      segments: const [
+        ButtonSegment<String>(
+          value: AttendanceRecord.checkTypeIn,
+          icon: Icon(Icons.login_rounded),
+          label: Text('Vào ca (Check-in)'),
+        ),
+        ButtonSegment<String>(
+          value: AttendanceRecord.checkTypeOut,
+          icon: Icon(Icons.logout_rounded),
+          label: Text('Ra ca (Check-out)'),
+        ),
+      ],
+      selected: {_selectedCheckType},
+      onSelectionChanged: (sel) {
+        setState(() => _selectedCheckType = sel.first);
+      },
     );
   }
 
@@ -591,26 +609,25 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
           children: [
             Icon(
               Icons.qr_code_scanner_rounded,
-              size: 64,
+              size: 60,
               color: colorScheme.primary,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             const Text(
-              'Tầng 1: Quét QR phiên hoặc Barcode thẻ NV',
+              'Tầng 1: Quét QR / Barcode Thẻ Tài Khoản',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
             Text(
-              'Hệ thống sẽ tự động truy vấn Local Cache sau khi quét:\n'
-              '• Có dữ liệu khuôn mặt → mở Camera AI (tự chuyển PIN nếu lỗi 3 lần / quá 5s)\n'
-              '• Chưa có khuôn mặt → chuyển thẳng sang nhập Mã PIN 4 số',
+              'Quét mã QR hoặc Barcode 1D hiển thị trên tài khoản Nhân viên / Công nhân / Học sinh để hiện thông tin và xác thực chủ nhân.',
+              textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 13,
                 color: colorScheme.onSurfaceVariant,
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: _startQrOrBarcodeScan,
               icon: const Icon(Icons.qr_code_scanner),
@@ -646,7 +663,7 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
@@ -667,7 +684,7 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
                         ),
                       ),
                       Text(
-                        '${user.studentCode} • ${user.role} (${user.department})',
+                        '${user.studentCode} • ${user.role} • ${user.department}',
                         style: TextStyle(
                           fontSize: 12,
                           color: colorScheme.onSurfaceVariant,
@@ -687,6 +704,8 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
                   ),
               ],
             ),
+            const SizedBox(height: 12),
+            _buildCheckTypeSelector(),
             const Divider(height: 18),
             Text(
               'Phiên: ${scan.session.title} (${scan.identifyMethod})',
@@ -714,7 +733,7 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildIdentifiedUserCard(colorScheme),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         Card(
           elevation: 0,
           color: colorScheme.surfaceContainerLow,
@@ -729,10 +748,10 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
               children: [
                 Icon(
                   Icons.face_retouching_natural,
-                  size: 64,
+                  size: 62,
                   color: colorScheme.primary,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 const Text(
                   'Tầng 2 — Nhánh 1: Xác thực Khuôn mặt AI',
                   textAlign: TextAlign.center,
@@ -740,14 +759,14 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'So khớp bằng MobileFaceNet AI. Nếu thất bại ${_config.maxFaceRetriesBeforePin} lần hoặc quá ${_config.faceFallbackTimeoutSeconds} giây, nút mã PIN 4 số sẽ tự động nổi bật để dự phòng.',
+                  'So khớp bằng MobileFaceNet AI. Nếu không thể quét khuôn mặt (lỗi ${_config.maxFaceRetriesBeforePin} lần hoặc quá ${_config.faceFallbackTimeoutSeconds} giây), hãy chuyển sang nhập Mã 4 số lấy từ Quản lý.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,
                     color: colorScheme.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 16),
                 FilledButton.icon(
                   onPressed: _runFaceVerification,
                   icon: const Icon(Icons.camera_front),
@@ -762,11 +781,11 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
                     setState(() {
                       _stage = _PipelineStage.tier2Pin;
                       _routingNotice =
-                          'Chuyển thủ công sang Nhánh 2 (Mã PIN 4 số dự phòng).';
+                          'Vui lòng gặp Quản lý để lấy mã 4 số của riêng tài khoản này và nhập bên dưới.';
                     });
                   },
                   icon: const Icon(Icons.dialpad_rounded),
-                  label: const Text('Chuyển sang Mã PIN 4 số (Dự phòng)'),
+                  label: const Text('Nhập Mã 4 số (nhận từ Quản lý)'),
                 ),
               ],
             ),
@@ -784,7 +803,7 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildIdentifiedUserCard(colorScheme),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         Card(
           elevation: 0,
           color: colorScheme.surfaceContainerLow,
@@ -797,8 +816,8 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
             child: Column(
               children: [
                 Icon(
-                  isSecondStepDual ? Icons.security_rounded : Icons.pin_rounded,
-                  size: 46,
+                  isSecondStepDual ? Icons.security_rounded : Icons.key_rounded,
+                  size: 44,
                   color: isSecondStepDual
                       ? Colors.deepPurple
                       : colorScheme.primary,
@@ -806,8 +825,8 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
                 const SizedBox(height: 8),
                 Text(
                   isSecondStepDual
-                      ? 'Bảo mật kép (Bước 2/2): Nhập PIN 4 số'
-                      : 'Tầng 2 — Nhánh 2: Xác thực Mã PIN 4 số',
+                      ? 'Bảo mật kép (Bước 2/2): Nhập Mã 4 số'
+                      : 'Tầng 2 — Xác thực bằng Mã 4 số',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 16,
@@ -816,14 +835,14 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Mã PIN được đối chiếu an toàn bằng hàm băm SHA-256',
+                  'Liên hệ Quản lý để lấy mã 4 số của tài khoản ${_identifiedUser?.studentCode ?? ""}',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 12,
                     color: colorScheme.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: List.generate(4, (index) {
@@ -859,11 +878,11 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
                 _buildNumericKeypad(colorScheme),
                 if (!isSecondStepDual &&
                     (_identifiedUser?.hasFaceEmbedding ?? false)) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   TextButton.icon(
                     onPressed: () {
                       setState(() => _stage = _PipelineStage.tier2Face);
@@ -887,7 +906,7 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
         child: Padding(
           padding: const EdgeInsets.all(6),
           child: SizedBox(
-            height: 56,
+            height: 54,
             child: FilledButton.tonal(
               onPressed: onTap,
               style: FilledButton.styleFrom(
@@ -964,7 +983,7 @@ class _UnifiedAttendanceScreenState extends State<UnifiedAttendanceScreen> {
             CircularProgressIndicator(),
             SizedBox(height: 16),
             Text(
-              'Tầng 3: Đang đóng gói Context Binding & đồng bộ dữ liệu...',
+              'Tầng 3: Đang ghi nhận giờ Vào/Ra & đồng bộ dữ liệu...',
               textAlign: TextAlign.center,
               style: TextStyle(fontWeight: FontWeight.w600),
             ),

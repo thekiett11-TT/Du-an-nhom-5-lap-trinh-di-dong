@@ -31,7 +31,7 @@ class AttendanceSuccessScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Kết quả điểm danh (Tầng 3)'),
+        title: const Text('Kết quả chấm công (Tầng 3)'),
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
@@ -46,8 +46,8 @@ class AttendanceSuccessScreen extends StatelessWidget {
           const SizedBox(height: 12),
           Text(
             record.isPendingSync
-                ? 'ĐÃ LƯU CỤC BỘ (OFFLINE-FIRST)!'
-                : 'ĐIỂM DANH THÀNH CÔNG!',
+                ? 'ĐÃ LƯU CỤC BỘ (${record.checkTypeLabel.toUpperCase()})!'
+                : 'CHẤM CÔNG ${record.checkTypeLabel.toUpperCase()} THÀNH CÔNG!',
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                   fontWeight: FontWeight.bold,
@@ -60,7 +60,7 @@ class AttendanceSuccessScreen extends StatelessWidget {
           Text(
             record.isPendingSync
                 ? 'Thiết bị đang ngoại tuyến. Bản ghi đã lưu ở hàng đợi pending và sẽ tự đồng bộ khi có mạng.'
-                : 'Nhân sự ${record.fullName} (${record.studentCode}) đã hoàn tất quy trình 3 tầng.',
+                : 'Tài khoản ${record.fullName} (${record.studentCode}) đã hoàn tất xác thực ${record.checkTypeLabel}.',
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodyMedium,
           ),
@@ -78,9 +78,11 @@ class AttendanceSuccessScreen extends StatelessWidget {
                 children: [
                   _infoRow('Họ và tên', record.fullName),
                   const Divider(),
-                  _infoRow('Mã NV / SV', record.studentCode),
+                  _infoRow('Mã thẻ', record.studentCode),
                   const Divider(),
-                  _infoRow('Buổi điểm danh', record.sessionTitle),
+                  _infoRow('Loại chấm công', record.checkTypeLabel),
+                  const Divider(),
+                  _infoRow('Buổi / Ca', record.sessionTitle),
                   const Divider(),
                   _infoRow('Tầng 1 (Định danh)', record.identifyMethodLabel),
                   const Divider(),
@@ -126,7 +128,7 @@ class AttendanceSuccessScreen extends StatelessWidget {
                   Expanded(
                     child: _photoBox(
                       context,
-                      'Ảnh lúc điểm danh',
+                      'Ảnh lúc chấm công',
                       record.checkInPhotoPath,
                     ),
                   ),

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/user_account.dart';
 import '../services/sync_service.dart';
+import '../widgets/employee_id_card_widget.dart';
 import 'unified_attendance_screen.dart';
 
 class CheckinTab extends StatefulWidget {
@@ -72,7 +73,7 @@ class _CheckinTabState extends State<CheckinTab> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Điểm danh Đa lớp'),
+        title: const Text('Điểm danh & Thẻ cá nhân'),
         actions: [
           if (_pendingSyncCount > 0)
             TextButton.icon(
@@ -83,7 +84,7 @@ class _CheckinTabState extends State<CheckinTab> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(16),
         children: [
           Card(
             elevation: 0,
@@ -92,12 +93,12 @@ class _CheckinTabState extends State<CheckinTab> {
               borderRadius: BorderRadius.circular(18),
             ),
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(14),
               child: Row(
                 children: [
                   CircleAvatar(
-                    radius: 30,
-                    backgroundColor: widget.user.isSuperManager
+                    radius: 28,
+                    backgroundColor: widget.user.isAdmin
                         ? Colors.deepPurple
                         : colorScheme.primary,
                     backgroundImage: hasFace
@@ -106,14 +107,16 @@ class _CheckinTabState extends State<CheckinTab> {
                     child: hasFace
                         ? null
                         : Icon(
-                            widget.user.isManager
-                                ? Icons.admin_panel_settings
-                                : Icons.person,
+                            widget.user.isAdmin
+                                ? Icons.shield
+                                : (widget.user.isManager
+                                    ? Icons.manage_accounts
+                                    : Icons.person),
                             color: Colors.white,
-                            size: 30,
+                            size: 28,
                           ),
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -121,67 +124,40 @@ class _CheckinTabState extends State<CheckinTab> {
                         Text(
                           'Xin chào, ${widget.user.fullName}',
                           style: const TextStyle(
-                            fontSize: 17,
+                            fontSize: 16,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 2),
                         Text(
-                          '${widget.user.role} • ${widget.user.studentCode} (@${widget.user.username})',
+                          '${widget.user.role} • ${widget.user.studentCode} • ${widget.user.department}',
                           style: TextStyle(
                             color: colorScheme.onSurfaceVariant,
-                            fontSize: 13,
+                            fontSize: 12,
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 4,
+                        const SizedBox(height: 5),
+                        Row(
                           children: [
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  hasFace
-                                      ? Icons.verified_user
-                                      : Icons.face_retouching_off,
-                                  size: 15,
+                            Icon(
+                              hasFace
+                                  ? Icons.verified_user
+                                  : Icons.face_retouching_off,
+                              size: 15,
+                              color: hasFace ? Colors.green : Colors.orange,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                hasFace
+                                    ? 'Face AI sẵn sàng (dự phòng mã 4 số từ Quản lý)'
+                                    : 'Chưa có Face AI — liên hệ Quản lý lấy mã 4 số',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
                                   color: hasFace ? Colors.green : Colors.orange,
                                 ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  hasFace
-                                      ? 'Face AI sẵn sàng'
-                                      : 'Chưa có Face (dùng PIN)',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color:
-                                        hasFace ? Colors.green : Colors.orange,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.pin_outlined,
-                                  size: 15,
-                                  color: Colors.indigo,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  widget.user.hasPin
-                                      ? 'PIN SHA-256 sẵn sàng'
-                                      : 'Chưa cài PIN',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.indigo,
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
                           ],
                         ),
@@ -193,7 +169,7 @@ class _CheckinTabState extends State<CheckinTab> {
             ),
           ),
           if (_pendingSyncCount > 0) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Card(
               elevation: 0,
               color: Colors.orange.withValues(alpha: 0.14),
@@ -214,7 +190,10 @@ class _CheckinTabState extends State<CheckinTab> {
               ),
             ),
           ],
-          const SizedBox(height: 20),
+          const SizedBox(height: 14),
+          // Hiển thị ngay Thẻ QR & Barcode cá nhân cho Nhân viên / Công nhân / Học sinh / Sinh viên
+          EmployeeIdCardWidget(user: widget.user),
+          const SizedBox(height: 14),
           Card(
             elevation: 0,
             color: colorScheme.surfaceContainerLow,
@@ -223,46 +202,40 @@ class _CheckinTabState extends State<CheckinTab> {
               side: BorderSide(color: colorScheme.outlineVariant),
             ),
             child: Padding(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.all(18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(
-                    Icons.layers_rounded,
-                    size: 64,
-                    color: colorScheme.primary,
-                  ),
-                  const SizedBox(height: 10),
                   const Text(
-                    'Xác thực Đa lớp Liên kết (3 Tầng)',
+                    'Chấm công Vào / Ra (Xác thực Đa lớp)',
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 18,
+                      fontSize: 17,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 10),
                   _stepTile(
                     '1',
-                    'Tầng 1 — Định danh & Bối cảnh: Kiểm tra GPS/Wi-Fi + Quét QR/Barcode',
+                    'Quét mã QR / Barcode thẻ để hiển thị thông tin tài khoản',
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   _stepTile(
                     '2',
-                    'Tầng 2 — Xác thực động: Ưu tiên Khuôn mặt AI, tự chuyển PIN 4 số khi lỗi/tối hoặc Bảo mật kép',
+                    'Xác thực Khuôn mặt AI hoặc nhập mã 4 số nhận từ Quản lý',
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   _stepTile(
                     '3',
-                    'Tầng 3 — Đồng bộ Offline-First: Lưu cục bộ khi mất mạng & tự đẩy lên server',
+                    'Ghi nhận giờ Vào / Ra ca & đồng bộ lên bảng công Quản lý',
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
                   FilledButton.icon(
                     onPressed: _openUnifiedPipeline,
                     icon: const Icon(Icons.qr_code_scanner),
-                    label: const Text('Mở Màn hình Điểm danh 3 Tầng'),
+                    label: const Text('Bắt đầu Quét & Chấm công ngay'),
                     style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      padding: const EdgeInsets.symmetric(vertical: 15),
                       textStyle: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w600,
@@ -273,30 +246,13 @@ class _CheckinTabState extends State<CheckinTab> {
               ),
             ),
           ),
-          const SizedBox(height: 14),
-          if (widget.onGoToManager != null) ...[
-            FilledButton.tonalIcon(
-              onPressed: widget.onGoToManager,
-              icon: const Icon(Icons.admin_panel_settings),
-              label: const Text('Mở Bảng điều khiển Quản lý & Thống kê'),
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 13),
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
+          const SizedBox(height: 10),
           if (!hasFace)
             OutlinedButton.icon(
               onPressed: widget.onGoToProfile,
               icon: const Icon(Icons.face_retouching_natural),
-              label: const Text('Đăng ký ảnh khuôn mặt để bật Face AI'),
+              label: const Text('Đăng ký ảnh khuôn mặt trong Hồ sơ'),
             ),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: widget.onGoToQrGenerator,
-            icon: const Icon(Icons.qr_code),
-            label: const Text('Tạo mã QR phiên hoặc Thẻ NV để quét'),
-          ),
         ],
       ),
     );
@@ -307,10 +263,10 @@ class _CheckinTabState extends State<CheckinTab> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         CircleAvatar(
-          radius: 12,
-          child: Text(num, style: const TextStyle(fontSize: 12)),
+          radius: 11,
+          child: Text(num, style: const TextStyle(fontSize: 11)),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
         Expanded(child: Text(text, style: const TextStyle(fontSize: 13))),
       ],
     );

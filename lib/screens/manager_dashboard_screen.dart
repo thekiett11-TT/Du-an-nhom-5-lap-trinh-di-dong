@@ -2,16 +2,19 @@ import 'dart:convert';
 
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 
 import '../models/attendance_config.dart';
 import '../models/attendance_record.dart';
 import '../models/user_account.dart';
 import '../services/auth_storage_service.dart';
 import '../services/pin_auth_service.dart';
-import '../services/scanner_service.dart';
 import '../services/sync_service.dart';
+import '../services/timesheet_service.dart';
 
+/// Bảng điều khiển Quản lý:
+/// 1. Bảng công Ra/Vào theo Ngày / Tháng / Năm (khung đỏ + dấu chấm than vàng khi có vấn đề)
+/// 2. Trung tâm Mã 4 số (tự động hiển thị mã 4 số của từng tài khoản để nhân sự đến lấy)
+/// 3. Cấu hình hệ thống & đồng bộ Offline-First
 class ManagerDashboardScreen extends StatefulWidget {
   final UserAccount currentUser;
   final ValueChanged<UserAccount>? onCurrentUserUpdated;
@@ -29,18 +32,27 @@ class ManagerDashboardScreen extends StatefulWidget {
 class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
   final _storage = AuthStorageService();
   final _syncService = SyncService();
+  final _pinSearchCtrl = TextEditingController();
 
   bool _isLoading = true;
   List<AttendanceRecord> _records = [];
   List<UserAccount> _accounts = [];
-  List<PinAnomalyReport> _anomalies = [];
   AttendanceConfig _config = const AttendanceConfig();
-  String _selectedFilter = 'ALL';
+
+  TimesheetPeriod _period = TimesheetPeriod.month;
+  DateTime _anchorDate = DateTime.now();
+  bool _onlyIssues = false;
 
   @override
   void initState() {
     super.initState();
     _loadAll();
+  }
+
+  @override
+  void dispose() {
+    _pinSearchCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _loadAll() async {
@@ -49,14 +61,12 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
       _storage.getAttendanceRecords(),
       _storage.getAllAccounts(),
       _storage.getConfig(),
-      _syncService.detectPinAnomalies(),
     ]);
     if (!mounted) return;
     setState(() {
       _records = results[0] as List<AttendanceRecord>;
       _accounts = results[1] as List<UserAccount>;
       _config = results[2] as AttendanceConfig;
-      _anomalies = results[3] as List<PinAnomalyReport>;
       _isLoading = false;
     });
   }
@@ -78,203 +88,75 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
     );
   }
 
-  Future<void> _showCreateAccountDialog() async {
-    final usernameCtrl = TextEditingController();
-    final passwordCtrl = TextEditingController(text: '123456');
-    final fullNameCtrl = TextEditingController();
-    final codeCtrl = TextEditingController();
-    final deptCtrl = TextEditingController(text: 'Phòng Kỹ thuật');
-    final pinCtrl = TextEditingController(text: '1234');
-    String selectedRole = 'Nhân viên';
-    bool requireDual = false;
-    String? errorMsg;
-
-    final created = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Thêm tài khoản mới'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: fullNameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Họ và tên *',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: usernameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Tên đăng nhập *',
-                    hintText: 'vd: nv006 hoặc ql002',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: codeCtrl,
-                  textCapitalization: TextCapitalization.characters,
-                  decoration: const InputDecoration(
-                    labelText: 'Mã nhân sự / thẻ NV *',
-                    hintText: 'vd: NV2026_06',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedRole,
-                  decoration: const InputDecoration(
-                    labelText: 'Vai trò',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'Nhân viên', child: Text('Nhân viên')),
-                    DropdownMenuItem(value: 'Sinh viên', child: Text('Sinh viên')),
-                    DropdownMenuItem(value: 'Giảng viên', child: Text('Giảng viên')),
-                    DropdownMenuItem(value: 'Quản lý', child: Text('Quản lý')),
-                  ],
-                  onChanged: (val) {
-                    if (val != null) {
-                      setDialogState(() => selectedRole = val);
-                    }
-                  },
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: deptCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Phòng ban / Lớp',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: passwordCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Mật khẩu *',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: pinCtrl,
-                        keyboardType: TextInputType.number,
-                        maxLength: 4,
-                        decoration: const InputDecoration(
-                          labelText: 'PIN 4 số *',
-                          counterText: '',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Bật Bảo mật kép (Face + PIN)'),
-                  value: requireDual,
-                  onChanged: (v) => setDialogState(() => requireDual = v),
-                ),
-                if (errorMsg != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      errorMsg!,
-                      style: TextStyle(
-                        color: Theme.of(ctx).colorScheme.error,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Hủy'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (fullNameCtrl.text.trim().isEmpty ||
-                    usernameCtrl.text.trim().isEmpty ||
-                    codeCtrl.text.trim().isEmpty ||
-                    passwordCtrl.text.trim().isEmpty) {
-                  setDialogState(() {
-                    errorMsg = 'Vui lòng điền đầy đủ các trường có dấu *.';
-                  });
-                  return;
-                }
-                if (!PinAuthService.isValidPinFormat(pinCtrl.text)) {
-                  setDialogState(() {
-                    errorMsg = 'Mã PIN phải gồm đúng 4 chữ số.';
-                  });
-                  return;
-                }
-                try {
-                  await _storage.createAccount(
-                    username: usernameCtrl.text,
-                    password: passwordCtrl.text,
-                    fullName: fullNameCtrl.text,
-                    studentCode: codeCtrl.text,
-                    role: selectedRole,
-                    department: deptCtrl.text,
-                    pin4Digits: pinCtrl.text,
-                    requireDualFactor: requireDual,
-                  );
-                  if (ctx.mounted) Navigator.pop(ctx, true);
-                } catch (e) {
-                  setDialogState(() {
-                    errorMsg = e.toString().replaceFirst('Exception: ', '');
-                  });
-                }
-              },
-              child: const Text('Tạo tài khoản'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    usernameCtrl.dispose();
-    passwordCtrl.dispose();
-    fullNameCtrl.dispose();
-    codeCtrl.dispose();
-    deptCtrl.dispose();
-    pinCtrl.dispose();
-
-    if (created == true) {
-      await _loadAll();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Đã tạo tài khoản mới thành công!'),
-            backgroundColor: Colors.green,
-          ),
-        );
+  void _shiftAnchor(int delta) {
+    setState(() {
+      switch (_period) {
+        case TimesheetPeriod.day:
+          _anchorDate = _anchorDate.add(Duration(days: delta));
+          break;
+        case TimesheetPeriod.month:
+          _anchorDate = DateTime(
+            _anchorDate.year,
+            _anchorDate.month + delta,
+            1,
+          );
+          break;
+        case TimesheetPeriod.year:
+          _anchorDate = DateTime(_anchorDate.year + delta, 1, 1);
+          break;
       }
+    });
+  }
+
+  Future<void> _pickAnchorDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _anchorDate,
+      firstDate: DateTime(2023),
+      lastDate: DateTime(2035),
+    );
+    if (picked != null && mounted) {
+      setState(() => _anchorDate = picked);
     }
   }
 
-  Future<void> _showResetPinDialog(UserAccount account) async {
-    final pinCtrl = TextEditingController();
+  String _formatPeriodLabel() {
+    switch (_period) {
+      case TimesheetPeriod.day:
+        return 'Ngày ${DateFormat('dd/MM/yyyy').format(_anchorDate)}';
+      case TimesheetPeriod.month:
+        return 'Tháng ${DateFormat('MM/yyyy').format(_anchorDate)}';
+      case TimesheetPeriod.year:
+        return 'Năm ${_anchorDate.year}';
+    }
+  }
+
+  Future<void> _regeneratePinFor(UserAccount acc) async {
+    final updated = await _storage.regenerateManagedPin(acc);
+    if (updated.username == widget.currentUser.username) {
+      widget.onCurrentUserUpdated?.call(updated);
+    }
+    await _loadAll();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Đã cấp mã 4 số mới cho ${acc.fullName}: ${updated.managedPinCode}',
+        ),
+        backgroundColor: Colors.green,
+      ),
+    );
+  }
+
+  Future<void> _showCustomPinDialog(UserAccount acc) async {
+    final pinCtrl = TextEditingController(text: acc.managedPinCode ?? '');
     String? errorMsg;
 
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: Text('Đặt lại PIN — ${account.fullName}'),
+          title: Text('Đặt mã 4 số — ${acc.fullName}'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -282,9 +164,8 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
                 controller: pinCtrl,
                 keyboardType: TextInputType.number,
                 maxLength: 4,
-                obscureText: true,
                 decoration: const InputDecoration(
-                  labelText: 'Mã PIN mới (4 chữ số)',
+                  labelText: 'Mã 4 số xác thực',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -304,12 +185,12 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
               onPressed: () async {
                 if (!PinAuthService.isValidPinFormat(pinCtrl.text)) {
                   setDialogState(() {
-                    errorMsg = 'Mã PIN phải gồm đúng 4 chữ số.';
+                    errorMsg = 'Mã xác thực phải gồm đúng 4 chữ số.';
                   });
                   return;
                 }
                 final updated = await _storage.updateUserPin(
-                  user: account,
+                  user: acc,
                   newPin: pinCtrl.text,
                 );
                 if (updated.username == widget.currentUser.username) {
@@ -317,7 +198,7 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
                 }
                 if (ctx.mounted) Navigator.pop(ctx, true);
               },
-              child: const Text('Lưu mã PIN'),
+              child: const Text('Lưu mã'),
             ),
           ],
         ),
@@ -330,9 +211,7 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              'Đã cập nhật mã PIN (SHA-256) cho ${account.fullName}.',
-            ),
+            content: Text('Đã cập nhật mã 4 số cho ${acc.fullName}.'),
             backgroundColor: Colors.green,
           ),
         );
@@ -340,41 +219,279 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
     }
   }
 
-  void _showEmployeeCardQrDialog(UserAccount account) {
-    final payload = ScannerService.buildEmployeeCardPayload(
-      account.studentCode,
-    );
-    showDialog<void>(
+  void _showAccountTimesheetDetail(AccountTimesheetSummary summary) {
+    final dayFmt = DateFormat('dd/MM/yyyy');
+    final timeFmt = DateFormat('HH:mm:ss');
+
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Thẻ QR — ${account.fullName}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.78,
+        minChildSize: 0.45,
+        maxChildSize: 0.95,
+        builder: (ctx, scrollCtrl) => Column(
           children: [
-            QrImageView(
-              data: payload,
-              size: 210,
-              backgroundColor: Colors.white,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Row(
+                children: [
+                  if (summary.hasIssue)
+                    Container(
+                      margin: const EdgeInsets.only(right: 10),
+                      padding: const EdgeInsets.all(6),
+                      decoration: const BoxDecoration(
+                        color: Colors.amber,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.priority_high_rounded,
+                        color: Colors.black,
+                        size: 20,
+                      ),
+                    ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${summary.user.fullName} (${summary.user.studentCode})',
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          '${_formatPeriodLabel()} • Tổng công: ${TimesheetService.formatDuration(summary.totalWorkedDuration)}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Colors.black54,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 10),
-            Text(
-              '${account.studentCode} • ${account.role}',
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Quét mã này ở Tầng 1 để định danh tự động',
-              textAlign: TextAlign.center,
-              style: Theme.of(ctx).textTheme.bodySmall,
+            const Divider(height: 1),
+            Expanded(
+              child: ListView(
+                controller: scrollCtrl,
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (summary.hasIssue) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.red.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Colors.red, width: 1.5),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                color: Colors.amber,
+                                size: 22,
+                              ),
+                              SizedBox(width: 8),
+                              Text(
+                                'Cảnh báo vấn đề chấm công',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.red,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          ...summary.issues.map(
+                            (issue) => Padding(
+                              padding: const EdgeInsets.only(bottom: 3),
+                              child: Text('• $issue'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  if (summary.dailyLogs.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 36),
+                      child: Center(
+                        child: Text(
+                          'Chưa có dữ liệu ra/vào trong khoảng thời gian đã chọn.',
+                          style: TextStyle(color: Colors.grey),
+                        ),
+                      ),
+                    )
+                  else
+                    ...summary.dailyLogs.map((dayLog) {
+                      return Card(
+                        elevation: 0,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        color: dayLog.hasIssue
+                            ? Colors.red.withValues(alpha: 0.05)
+                            : null,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: BorderSide(
+                            color: dayLog.hasIssue
+                                ? Colors.red
+                                : Theme.of(ctx).colorScheme.outlineVariant,
+                            width: dayLog.hasIssue ? 1.6 : 1,
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    dayLog.hasIssue
+                                        ? Icons.warning_amber_rounded
+                                        : Icons.calendar_today,
+                                    color: dayLog.hasIssue
+                                        ? Colors.amber.shade700
+                                        : Colors.indigo,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Ngày ${dayFmt.format(dayLog.date)}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 15,
+                                      ),
+                                    ),
+                                  ),
+                                  Chip(
+                                    label: Text(
+                                      TimesheetService.formatDuration(
+                                        dayLog.workedDuration,
+                                      ),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Vào đầu tiên: ${dayLog.firstCheckIn != null ? timeFmt.format(dayLog.firstCheckIn!) : "Chưa có"}   •   '
+                                'Ra sau cùng: ${dayLog.lastCheckOut != null ? timeFmt.format(dayLog.lastCheckOut!) : "Chưa có"}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.black87,
+                                ),
+                              ),
+                              if (dayLog.hasIssue) ...[
+                                const SizedBox(height: 6),
+                                ...dayLog.issues.map(
+                                  (i) => Text(
+                                    '⚠ $i',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.red.shade700,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              const Divider(height: 16),
+                              ...dayLog.records.map(
+                                (r) => InkWell(
+                                  onTap: () => _showContextJsonDialog(r),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: r.isCheckIn
+                                                ? Colors.green.withValues(
+                                                    alpha: 0.15,
+                                                  )
+                                                : Colors.blue.withValues(
+                                                    alpha: 0.15,
+                                                  ),
+                                            borderRadius: BorderRadius.circular(
+                                              8,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            r.checkTypeLabel,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.bold,
+                                              color: r.isCheckIn
+                                                  ? Colors.green.shade800
+                                                  : Colors.blue.shade800,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          timeFmt.format(r.timestamp),
+                                          style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            r.verifyMethodLabel,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: Colors.black54,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        const Icon(
+                                          Icons.data_object,
+                                          size: 16,
+                                          color: Colors.indigo,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }),
+                ],
+              ),
             ),
           ],
         ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Đóng'),
-          ),
-        ],
       ),
     );
   }
@@ -420,7 +537,7 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
       length: 3,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Bảng điều khiển Quản lý'),
+          title: const Text('Quản lý — Bảng công & Mã 4 số'),
           actions: [
             IconButton(
               tooltip: 'Làm mới dữ liệu',
@@ -430,8 +547,8 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
           ],
           bottom: const TabBar(
             tabs: [
-              Tab(icon: Icon(Icons.analytics_outlined), text: 'Giám sát'),
-              Tab(icon: Icon(Icons.groups_outlined), text: 'Nhân sự'),
+              Tab(icon: Icon(Icons.schedule_outlined), text: 'Bảng công'),
+              Tab(icon: Icon(Icons.pin_outlined), text: 'Mã 4 số'),
               Tab(icon: Icon(Icons.tune_outlined), text: 'Cấu hình'),
             ],
           ),
@@ -440,8 +557,8 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
             ? const Center(child: CircularProgressIndicator())
             : TabBarView(
                 children: [
-                  _buildMonitoringTab(),
-                  _buildAccountsTab(),
+                  _buildTimesheetTab(),
+                  _buildPinHubTab(),
                   _buildSettingsTab(),
                 ],
               ),
@@ -449,330 +566,157 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
     );
   }
 
-  Widget _buildMonitoringTab() {
-    final total = _records.length;
-    final faceCount = _records
-        .where((r) => r.verifyMethod == AttendanceRecord.verifyFaceId)
-        .length;
-    final pinCount = _records
-        .where((r) => r.verifyMethod == AttendanceRecord.verifyPin4Digits)
-        .length;
-    final dualCount = _records
-        .where((r) => r.verifyMethod == AttendanceRecord.verifyFaceAndPin)
-        .length;
+  Widget _buildTimesheetTab() {
+    final report = TimesheetService.buildReport(
+      accounts: _accounts,
+      allRecords: _records,
+      period: _period,
+      anchorDate: _anchorDate,
+      pinAnomalyThreshold: _config.pinAnomalyThreshold,
+    );
+
+    final displayed =
+        _onlyIssues ? report.where((r) => r.hasIssue).toList() : report;
+
+    final totalTeamMinutes = report.fold<int>(
+      0,
+      (sum, item) => sum + item.totalWorkedDuration.inMinutes,
+    );
+    final issueCount = report.where((r) => r.hasIssue).length;
     final pendingCount = _records.where((r) => r.isPendingSync).length;
-
-    final filtered = _records.where((r) {
-      switch (_selectedFilter) {
-        case 'FACE':
-          return r.verifyMethod == AttendanceRecord.verifyFaceId;
-        case 'PIN':
-          return r.verifyMethod == AttendanceRecord.verifyPin4Digits;
-        case 'DUAL':
-          return r.verifyMethod == AttendanceRecord.verifyFaceAndPin;
-        case 'PENDING':
-          return r.isPendingSync;
-        default:
-          return true;
-      }
-    }).toList();
-
-    final timeFormat = DateFormat('HH:mm dd/MM/yyyy');
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            _statCard('Tổng lượt', '$total', Icons.fact_check, Colors.indigo),
-            _statCard('Face AI', '$faceCount', Icons.face, Colors.green),
-            _statCard('PIN dự phòng', '$pinCount', Icons.pin, Colors.orange),
-            _statCard('Bảo mật kép', '$dualCount', Icons.security, Colors.purple),
-            _statCard(
-              'Chờ đồng bộ',
-              '$pendingCount',
-              Icons.cloud_off,
-              pendingCount > 0 ? Colors.red : Colors.teal,
-            ),
+        SegmentedButton<TimesheetPeriod>(
+          segments: const [
+            ButtonSegment(value: TimesheetPeriod.day, label: Text('Ngày')),
+            ButtonSegment(value: TimesheetPeriod.month, label: Text('Tháng')),
+            ButtonSegment(value: TimesheetPeriod.year, label: Text('Năm')),
           ],
+          selected: {_period},
+          onSelectionChanged: (sel) => setState(() => _period = sel.first),
         ),
-        if (pendingCount > 0) ...[
-          const SizedBox(height: 12),
-          Card(
-            color: Colors.deepOrange.withValues(alpha: 0.1),
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: const BorderSide(color: Colors.deepOrange),
-            ),
-            child: ListTile(
-              leading: const Icon(Icons.sync_problem, color: Colors.deepOrange),
-              title: Text(
-                'Có $pendingCount bản ghi ngoại tuyến đang chờ đồng bộ',
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-              subtitle: const Text(
-                'Nhấn Đồng bộ để đẩy hàng đợi pending lên server theo giờ gốc.',
-              ),
-              trailing: FilledButton(
-                onPressed: () => _syncNow(forceOnline: true),
-                child: const Text('Đồng bộ'),
-              ),
+        const SizedBox(height: 10),
+        Card(
+          elevation: 0,
+          color: Theme.of(context).colorScheme.surfaceContainerLow,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(
+              color: Theme.of(context).colorScheme.outlineVariant,
             ),
           ),
-        ],
-        if (_anomalies.isNotEmpty) ...[
-          const SizedBox(height: 14),
-          Card(
-            elevation: 0,
-            color: Colors.red.withValues(alpha: 0.08),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(color: Colors.red.shade300),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.warning_rounded, color: Colors.red.shade700),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Cảnh báo dùng mã PIN bất thường',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: Colors.red.shade800,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  ..._anomalies.map(
-                    (a) => Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(
-                        '• ${a.fullName} (${a.studentCode}): ${a.consecutivePinCount} lần PIN liên tiếp (Tổng ${a.totalPinCount}/${a.totalRecords} lượt).',
-                        style: const TextStyle(fontSize: 13),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.chevron_left),
+                  onPressed: () => _shiftAnchor(-1),
+                ),
+                Expanded(
+                  child: InkWell(
+                    onTap: _pickAnchorDate,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.calendar_month, size: 18),
+                          const SizedBox(width: 8),
+                          Text(
+                            _formatPeriodLabel(),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.chevron_right),
+                  onPressed: () => _shiftAnchor(1),
+                ),
+              ],
             ),
-          ),
-        ],
-        const SizedBox(height: 16),
-        const Text(
-          'Lọc dữ liệu điểm danh (Điểm nối 3)',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-        ),
-        const SizedBox(height: 8),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              _filterChip('Tất cả ($total)', 'ALL'),
-              const SizedBox(width: 8),
-              _filterChip('Face AI ($faceCount)', 'FACE'),
-              const SizedBox(width: 8),
-              _filterChip('PIN 4 số ($pinCount)', 'PIN'),
-              const SizedBox(width: 8),
-              _filterChip('Bảo mật kép ($dualCount)', 'DUAL'),
-              const SizedBox(width: 8),
-              _filterChip('Chờ đồng bộ ($pendingCount)', 'PENDING'),
-            ],
           ),
         ),
         const SizedBox(height: 12),
-        if (filtered.isEmpty)
+        Row(
+          children: [
+            _kpiTile(
+              'Tổng giờ công',
+              TimesheetService.formatDuration(
+                Duration(minutes: totalTeamMinutes),
+              ),
+              Colors.indigo,
+            ),
+            const SizedBox(width: 8),
+            _kpiTile(
+              'Có vấn đề (!)',
+              '$issueCount TK',
+              issueCount > 0 ? Colors.red : Colors.green,
+            ),
+            const SizedBox(width: 8),
+            _kpiTile(
+              'Chờ đồng bộ',
+              '$pendingCount',
+              pendingCount > 0 ? Colors.orange : Colors.teal,
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            FilterChip(
+              avatar: Icon(
+                Icons.warning_amber_rounded,
+                size: 18,
+                color: Colors.amber.shade800,
+              ),
+              label: Text('Chỉ hiện tài khoản có vấn đề ($issueCount)'),
+              selected: _onlyIssues,
+              onSelected: (v) => setState(() => _onlyIssues = v),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (displayed.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 32),
             child: Center(
               child: Text(
-                'Không có bản ghi phù hợp bộ lọc.',
+                'Không có tài khoản nào trong mục này.',
                 style: TextStyle(color: Colors.grey),
               ),
             ),
           )
         else
-          ...filtered.map(
-            (r) => Card(
+          ...displayed.map((summary) {
+            final hasIssue = summary.hasIssue;
+            return Card(
               elevation: 0,
               margin: const EdgeInsets.only(bottom: 10),
+              color: hasIssue
+                  ? Colors.red.withValues(alpha: 0.06)
+                  : Theme.of(context).colorScheme.surfaceContainerLow,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(16),
                 side: BorderSide(
-                  color: Theme.of(context).colorScheme.outlineVariant,
+                  color: hasIssue
+                      ? Colors.red
+                      : Theme.of(context).colorScheme.outlineVariant,
+                  width: hasIssue ? 2.2 : 1,
                 ),
               ),
-              child: ListTile(
-                onTap: () => _showContextJsonDialog(r),
-                leading: CircleAvatar(
-                  backgroundColor: r.usedPinFallback
-                      ? Colors.orange.withValues(alpha: 0.15)
-                      : (r.isDualFactor
-                          ? Colors.purple.withValues(alpha: 0.15)
-                          : Colors.green.withValues(alpha: 0.15)),
-                  child: Icon(
-                    r.usedPinFallback
-                        ? Icons.pin
-                        : (r.isDualFactor ? Icons.security : Icons.face),
-                    color: r.usedPinFallback
-                        ? Colors.orange
-                        : (r.isDualFactor ? Colors.purple : Colors.green),
-                  ),
-                ),
-                title: Text(
-                  '${r.fullName} (${r.studentCode})',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('${r.sessionTitle} • ${r.verifyMethodLabel}'),
-                    Text(
-                      '${timeFormat.format(r.timestamp)} • Tin cậy ${(r.confidenceScore * 100).toStringAsFixed(0)}%',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ],
-                ),
-                trailing: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: r.isPendingSync
-                            ? Colors.orange.withValues(alpha: 0.18)
-                            : Colors.green.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        r.isPendingSync ? 'Pending' : 'Synced',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: r.isPendingSync
-                              ? Colors.deepOrange
-                              : Colors.green.shade700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Xem JSON',
-                      style: TextStyle(fontSize: 11, color: Colors.indigo),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _statCard(String label, String value, IconData icon, Color color) {
-    return SizedBox(
-      width: 155,
-      child: Card(
-        elevation: 0,
-        color: color.withValues(alpha: 0.1),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: color.withValues(alpha: 0.3)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              Icon(icon, color: color, size: 28),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      value,
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: color,
-                      ),
-                    ),
-                    Text(
-                      label,
-                      style: const TextStyle(fontSize: 12),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _filterChip(String label, String key) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: _selectedFilter == key,
-      onSelected: (_) => setState(() => _selectedFilter = key),
-    );
-  }
-
-  Widget _buildAccountsTab() {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Danh sách nhân sự (${_accounts.length} tài khoản)',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                  ),
-                ),
-              ),
-              FilledButton.icon(
-                onPressed: _showCreateAccountDialog,
-                icon: const Icon(Icons.person_add_alt_1),
-                label: const Text('Thêm tài khoản'),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.all(16),
-            itemCount: _accounts.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (context, index) {
-              final acc = _accounts[index];
-              final isBuiltIn = AuthStorageService.isBuiltInAccount(
-                acc.username,
-              );
-              return Card(
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  side: BorderSide(
-                    color: Theme.of(context).colorScheme.outlineVariant,
-                  ),
-                ),
+              child: InkWell(
+                onTap: () => _showAccountTimesheetDetail(summary),
+                borderRadius: BorderRadius.circular(16),
                 child: Padding(
                   padding: const EdgeInsets.all(14),
                   child: Column(
@@ -780,18 +724,46 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
                     children: [
                       Row(
                         children: [
-                          CircleAvatar(
-                            backgroundColor: acc.isSuperManager
-                                ? Colors.deepPurple
-                                : (acc.isManager
-                                    ? Colors.indigo
-                                    : Colors.teal),
-                            child: Icon(
-                              acc.isManager
-                                  ? Icons.admin_panel_settings
-                                  : Icons.person,
-                              color: Colors.white,
-                            ),
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              CircleAvatar(
+                                backgroundColor: hasIssue
+                                    ? Colors.red.shade600
+                                    : Colors.indigo,
+                                child: Text(
+                                  summary.user.fullName.isNotEmpty
+                                      ? summary.user.fullName[0].toUpperCase()
+                                      : '?',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              if (hasIssue)
+                                Positioned(
+                                  right: -5,
+                                  top: -5,
+                                  child: Container(
+                                    width: 22,
+                                    height: 22,
+                                    decoration: BoxDecoration(
+                                      color: Colors.amber.shade500,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: Colors.white,
+                                        width: 1.5,
+                                      ),
+                                    ),
+                                    child: const Icon(
+                                      Icons.priority_high_rounded,
+                                      size: 15,
+                                      color: Colors.black,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -799,14 +771,17 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  acc.fullName,
-                                  style: const TextStyle(
+                                  summary.user.fullName,
+                                  style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 15,
+                                    color: hasIssue
+                                        ? Colors.red.shade900
+                                        : null,
                                   ),
                                 ),
                                 Text(
-                                  '@${acc.username} • ${acc.studentCode} • ${acc.role}',
+                                  '${summary.user.studentCode} • ${summary.user.role} • ${summary.user.department}',
                                   style: const TextStyle(
                                     fontSize: 12,
                                     color: Colors.black54,
@@ -815,95 +790,226 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
                               ],
                             ),
                           ),
-                          IconButton(
-                            tooltip: 'Xem thẻ QR nhân viên',
-                            icon: const Icon(Icons.qr_code_2),
-                            onPressed: () => _showEmployeeCardQrDialog(acc),
-                          ),
-                          if (!isBuiltIn)
-                            IconButton(
-                              tooltip: 'Xóa tài khoản',
-                              icon: const Icon(
-                                Icons.delete_outline,
-                                color: Colors.red,
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                TimesheetService.formatDuration(
+                                  summary.totalWorkedDuration,
+                                ),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                  color: hasIssue
+                                      ? Colors.red.shade700
+                                      : Colors.indigo,
+                                ),
                               ),
-                              onPressed: () async {
-                                await _storage.deleteCustomAccount(
-                                  acc.username,
-                                );
-                                await _loadAll();
-                              },
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          Chip(
-                            avatar: Icon(
-                              acc.hasFaceEmbedding
-                                  ? Icons.face
-                                  : Icons.face_retouching_off,
-                              size: 16,
-                              color: acc.hasFaceEmbedding
-                                  ? Colors.green
-                                  : Colors.orange,
-                            ),
-                            label: Text(
-                              acc.hasFaceEmbedding
-                                  ? 'Face AI: Đã đăng ký'
-                                  : 'Face AI: Chưa có',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          Chip(
-                            avatar: const Icon(
-                              Icons.lock_outline,
-                              size: 16,
-                              color: Colors.indigo,
-                            ),
-                            label: Text(
-                              acc.hasPin ? 'PIN: SHA-256' : 'Chưa có PIN',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            visualDensity: VisualDensity.compact,
+                              Text(
+                                'Vào: ${summary.totalCheckIns} | Ra: ${summary.totalCheckOuts}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.black54,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                      const Divider(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              dense: true,
-                              title: const Text(
-                                'Bảo mật kép (Face + PIN)',
-                                style: TextStyle(fontSize: 13),
+                      if (hasIssue) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                size: 18,
+                                color: Colors.amber.shade900,
                               ),
-                              value: acc.requireDualFactor,
-                              onChanged: (val) async {
-                                final updated = await _storage.setUserDualFactor(
-                                  user: acc,
-                                  requireDualFactor: val,
-                                );
-                                if (updated.username ==
-                                    widget.currentUser.username) {
-                                  widget.onCurrentUserUpdated?.call(updated);
-                                }
-                                await _loadAll();
-                              },
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  summary.issues.isNotEmpty
+                                      ? summary.issues.join(' • ')
+                                      : 'Có ngày làm việc cần kiểm tra (nhấn để xem giờ Ra/Vào)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.red.shade900,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  /// Tab 2: Trung tâm hiển thị Mã 4 số của tất cả tài khoản để Quản lý cấp cho nhân sự khi không quét được khuôn mặt.
+  Widget _buildPinHubTab() {
+    final query = _pinSearchCtrl.text.trim().toLowerCase();
+    final filtered = _accounts.where((acc) {
+      if (query.isEmpty) return true;
+      return acc.fullName.toLowerCase().contains(query) ||
+          acc.studentCode.toLowerCase().contains(query) ||
+          acc.username.toLowerCase().contains(query) ||
+          acc.role.toLowerCase().contains(query);
+    }).toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.indigo.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.indigo.withValues(alpha: 0.3)),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.key_rounded, color: Colors.indigo),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Mã 4 số của từng tài khoản tự động hiển thị tại đây. Nhân viên / Công nhân / Học sinh không quét được khuôn mặt sẽ đến gặp Quản lý để lấy mã 4 số của riêng họ.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: TextField(
+            controller: _pinSearchCtrl,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              hintText: 'Tìm nhanh theo tên hoặc mã thẻ NV/CN/HS...',
+              prefixIcon: Icon(Icons.search),
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.all(16),
+            itemCount: filtered.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (context, index) {
+              final acc = filtered[index];
+              final pin = acc.managedPinCode ?? '----';
+              return Card(
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: BorderSide(
+                    color: acc.isLocked
+                        ? Colors.red
+                        : Theme.of(context).colorScheme.outlineVariant,
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              acc.fullName,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                              ),
                             ),
+                            Text(
+                              '${acc.studentCode} • ${acc.role} (@${acc.username})',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Colors.black54,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: () => _regeneratePinFor(acc),
+                                  icon: const Icon(
+                                    Icons.autorenew_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Cấp mã mới'),
+                                ),
+                                const SizedBox(width: 8),
+                                TextButton(
+                                  onPressed: () => _showCustomPinDialog(acc),
+                                  child: const Text('Đặt mã'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.indigo.shade50,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: Colors.indigo.shade200,
+                            width: 1.5,
                           ),
-                          OutlinedButton.icon(
-                            onPressed: () => _showResetPinDialog(acc),
-                            icon: const Icon(Icons.pin_outlined, size: 16),
-                            label: const Text('Đổi PIN'),
-                          ),
-                        ],
+                        ),
+                        child: Column(
+                          children: [
+                            const Text(
+                              'MÃ 4 SỐ',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.indigo,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              pin,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 22,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 3,
+                                color: Colors.indigo,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -936,7 +1042,7 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
                 secondary: const Icon(Icons.security_rounded),
                 title: const Text('Chế độ Bảo mật kép toàn hệ thống'),
                 subtitle: const Text(
-                  'Yêu cầu vừa khớp Khuôn mặt AI vừa nhập đúng PIN 4 số cho mọi ca đặc biệt',
+                  'Yêu cầu vừa khớp Khuôn mặt AI vừa nhập đúng Mã 4 số cho mọi ca đặc biệt',
                 ),
                 value: _config.globalDualFactorEnabled,
                 onChanged: (v) => _updateConfig(
@@ -958,7 +1064,7 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
                 secondary: const Icon(Icons.location_on_outlined),
                 title: const Text('Trạng thái GPS/Wi-Fi hợp lệ (Mô phỏng)'),
                 subtitle: const Text(
-                  'Tắt để test ghi nhận location_valid = false trong JSON ngữ cảnh',
+                  'Tắt để test ghi nhận location_valid = false (báo vấn đề đỏ/vàng)',
                 ),
                 value: _config.simulateValidLocation,
                 onChanged: (v) => _updateConfig(
@@ -983,16 +1089,15 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Điểm nối 4: Cơ chế Offline-First',
+                  'Cơ chế Offline-First',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                 ),
-                const SizedBox(height: 4),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   secondary: const Icon(Icons.cloud_off_outlined),
                   title: const Text('Giả lập chế độ Mất mạng (Offline)'),
                   subtitle: const Text(
-                    'Mọi lượt điểm danh sẽ được lưu cục bộ với trạng thái pending',
+                    'Mọi lượt chấm công sẽ lưu tạm cục bộ với trạng thái pending',
                   ),
                   value: _config.simulateOfflineMode,
                   onChanged: (v) => _updateConfig(
@@ -1029,7 +1134,7 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Ngưỡng cảnh báo dùng mã PIN liên tục',
+                  'Ngưỡng cảnh báo dùng mã 4 số liên tục',
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
@@ -1050,6 +1155,37 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _kpiTile(String label, String value, Color color) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: color.withValues(alpha: 0.3)),
+        ),
+        child: Column(
+          children: [
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 11),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

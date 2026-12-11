@@ -10,6 +10,9 @@ class AttendanceRecord {
   static const String syncStatusPending = 'pending';
   static const String syncStatusSynced = 'synced';
 
+  static const String checkTypeIn = 'CHECK_IN';
+  static const String checkTypeOut = 'CHECK_OUT';
+
   final String id;
   final String username;
   final String fullName;
@@ -19,6 +22,9 @@ class AttendanceRecord {
   final DateTime timestamp;
   final String checkInPhotoPath;
   final bool faceMatched;
+
+  /// Phân loại lượt chấm công: Vào ca (`CHECK_IN`) hay Ra ca (`CHECK_OUT`).
+  final String checkType;
 
   // Điểm nối 3: Gắn kết dữ liệu ngữ cảnh (Context Binding)
   final String identifyMethod;
@@ -40,6 +46,7 @@ class AttendanceRecord {
     required this.timestamp,
     required this.checkInPhotoPath,
     required this.faceMatched,
+    this.checkType = checkTypeIn,
     this.identifyMethod = identifyQrCode,
     this.verifyMethod = verifyFaceId,
     this.confidenceScore = 1.0,
@@ -55,6 +62,12 @@ class AttendanceRecord {
   bool get usedPinFallback => verifyMethod == verifyPin4Digits;
 
   bool get isDualFactor => verifyMethod == verifyFaceAndPin;
+
+  bool get isCheckIn => checkType == checkTypeIn;
+
+  bool get isCheckOut => checkType == checkTypeOut;
+
+  String get checkTypeLabel => isCheckOut ? 'Ra ca' : 'Vào ca';
 
   String get verifyMethodLabel {
     switch (verifyMethod) {
@@ -83,6 +96,7 @@ class AttendanceRecord {
   }
 
   AttendanceRecord copyWith({
+    String? checkType,
     String? syncStatus,
     DateTime? syncedAt,
     String? contextNote,
@@ -97,6 +111,7 @@ class AttendanceRecord {
       timestamp: timestamp,
       checkInPhotoPath: checkInPhotoPath,
       faceMatched: faceMatched,
+      checkType: checkType ?? this.checkType,
       identifyMethod: identifyMethod,
       verifyMethod: verifyMethod,
       confidenceScore: confidenceScore,
@@ -115,6 +130,7 @@ class AttendanceRecord {
         'full_name': fullName,
         'session_id': sessionId,
         'session_title': sessionTitle,
+        'check_type': checkType,
         'identify_method': identifyMethod,
         'verify_method': verifyMethod,
         'confidence_score': double.parse(confidenceScore.toStringAsFixed(2)),
@@ -134,6 +150,7 @@ class AttendanceRecord {
         'timestamp': timestamp.millisecondsSinceEpoch,
         'checkInPhotoPath': checkInPhotoPath,
         'faceMatched': faceMatched,
+        'checkType': checkType,
         'identifyMethod': identifyMethod,
         'verifyMethod': verifyMethod,
         'confidenceScore': confidenceScore,
@@ -155,6 +172,7 @@ class AttendanceRecord {
       timestamp: DateTime.fromMillisecondsSinceEpoch(json['timestamp'] as int),
       checkInPhotoPath: json['checkInPhotoPath'] as String? ?? '',
       faceMatched: json['faceMatched'] as bool? ?? true,
+      checkType: json['checkType'] as String? ?? checkTypeIn,
       identifyMethod: json['identifyMethod'] as String? ?? identifyQrCode,
       verifyMethod: json['verifyMethod'] as String? ?? verifyFaceId,
       confidenceScore: (json['confidenceScore'] as num?)?.toDouble() ?? 1.0,

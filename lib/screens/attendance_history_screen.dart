@@ -34,7 +34,7 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
   void _reload() {
     setState(() {
       _recordsFuture = _storage.getAttendanceRecords(
-        username: widget.currentUser.isManager
+        username: widget.currentUser.canViewAllRecords
             ? null
             : widget.currentUser.username,
       );
@@ -95,9 +95,9 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.currentUser.isManager
-              ? 'Lịch sử điểm danh (Toàn bộ)'
-              : 'Lịch sử điểm danh',
+          widget.currentUser.canViewAllRecords
+              ? 'Lịch sử ra/vào (Toàn bộ)'
+              : 'Lịch sử ra/vào của tôi',
         ),
         actions: [
           IconButton(
@@ -129,7 +129,7 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                     Icon(Icons.history, size: 64, color: Colors.grey),
                     SizedBox(height: 12),
                     Text(
-                      'Chưa có lượt điểm danh nào.',
+                      'Chưa có lượt chấm công nào.',
                       style: TextStyle(fontSize: 16, color: Colors.grey),
                     ),
                   ],
@@ -140,12 +140,14 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
 
           final records = allRecords.where((r) {
             switch (_filter) {
+              case 'IN':
+                return r.isCheckIn;
+              case 'OUT':
+                return r.isCheckOut;
               case 'FACE':
                 return r.verifyMethod == AttendanceRecord.verifyFaceId;
               case 'PIN':
                 return r.verifyMethod == AttendanceRecord.verifyPin4Digits;
-              case 'DUAL':
-                return r.verifyMethod == AttendanceRecord.verifyFaceAndPin;
               case 'PENDING':
                 return r.isPendingSync;
               default:
@@ -162,11 +164,13 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                   children: [
                     _chip('Tất cả (${allRecords.length})', 'ALL'),
                     const SizedBox(width: 8),
+                    _chip('Vào ca', 'IN'),
+                    const SizedBox(width: 8),
+                    _chip('Ra ca', 'OUT'),
+                    const SizedBox(width: 8),
                     _chip('Face AI', 'FACE'),
                     const SizedBox(width: 8),
-                    _chip('PIN 4 số', 'PIN'),
-                    const SizedBox(width: 8),
-                    _chip('Bảo mật kép', 'DUAL'),
+                    _chip('Mã 4 số', 'PIN'),
                     const SizedBox(width: 8),
                     _chip('Pending', 'PENDING'),
                   ],
@@ -205,22 +209,54 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                               : Container(
                                   width: 54,
                                   height: 54,
-                                  color: r.usedPinFallback
-                                      ? Colors.orange.withValues(alpha: 0.16)
-                                      : Colors.green.withValues(alpha: 0.15),
+                                  color: r.isCheckIn
+                                      ? Colors.green.withValues(alpha: 0.15)
+                                      : Colors.blue.withValues(alpha: 0.15),
                                   child: Icon(
-                                    r.usedPinFallback
-                                        ? Icons.pin_rounded
-                                        : Icons.verified_user,
-                                    color: r.usedPinFallback
-                                        ? Colors.orange
-                                        : Colors.green,
+                                    r.isCheckIn
+                                        ? Icons.login_rounded
+                                        : Icons.logout_rounded,
+                                    color: r.isCheckIn
+                                        ? Colors.green
+                                        : Colors.blue,
                                   ),
                                 ),
                         ),
-                        title: Text(
-                          r.sessionTitle,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        title: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              margin: const EdgeInsets.only(right: 6),
+                              decoration: BoxDecoration(
+                                color: r.isCheckIn
+                                    ? Colors.green.withValues(alpha: 0.15)
+                                    : Colors.blue.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                r.checkTypeLabel,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: r.isCheckIn
+                                      ? Colors.green.shade800
+                                      : Colors.blue.shade800,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                r.sessionTitle,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
                         ),
                         subtitle: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

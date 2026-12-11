@@ -1,4 +1,20 @@
 class UserAccount {
+  static const String roleAdmin = 'Admin';
+  static const String roleManager = 'Quản lý';
+  static const String roleEmployee = 'Nhân viên';
+  static const String roleWorker = 'Công nhân';
+  static const String roleStudent = 'Học sinh';
+  static const String roleUniversityStudent = 'Sinh viên';
+
+  static const List<String> allRoles = [
+    roleAdmin,
+    roleManager,
+    roleEmployee,
+    roleWorker,
+    roleStudent,
+    roleUniversityStudent,
+  ];
+
   final String username;
   final String password;
   final String fullName;
@@ -8,7 +24,15 @@ class UserAccount {
   final String? faceImagePath;
   final List<double>? faceSignature;
   final String? pinHash;
+
+  /// Mã xác thực 4 số của riêng tài khoản — tự động hiển thị trên tài khoản Quản lý
+  /// để nhân viên / công nhân / học sinh đến lấy khi không thể quét khuôn mặt.
+  final String? managedPinCode;
+
   final bool requireDualFactor;
+
+  /// Trạng thái khóa tài khoản (chỉ Admin có quyền khóa / mở khóa).
+  final bool isLocked;
 
   const UserAccount({
     required this.username,
@@ -20,19 +44,24 @@ class UserAccount {
     this.faceImagePath,
     this.faceSignature,
     this.pinHash,
+    this.managedPinCode,
     this.requireDualFactor = false,
+    this.isLocked = false,
   });
 
-  /// Nhân sự có quyền quản trị (Quản lý hoặc Giảng viên).
-  bool get isManager =>
-      role == 'Quản lý' ||
-      role == 'Giảng viên' ||
-      username.toLowerCase() == 'quanly' ||
-      username.toLowerCase() == 'admin';
+  /// Quyền Admin: quản lý toàn bộ tài khoản (thêm, sửa, xóa, khóa/mở khóa).
+  bool get isAdmin =>
+      role == roleAdmin || username.toLowerCase() == 'admin';
 
-  /// Quyền quản lý cao nhất (Quản lý hệ thống).
-  bool get isSuperManager =>
-      role == 'Quản lý' || username.toLowerCase() == 'quanly';
+  /// Quyền Quản lý: quản lý bảng biểu thời gian làm việc ra/vào & cấp mã 4 số.
+  bool get isManager =>
+      role == roleManager || username.toLowerCase() == 'quanly';
+
+  /// Quyền truy cập dữ liệu chấm công toàn bộ.
+  bool get canViewAllRecords => isAdmin || isManager;
+
+  /// Nhóm nhân viên / công nhân / học sinh / sinh viên.
+  bool get isMember => !isAdmin && !isManager;
 
   /// Kiểm tra tài khoản đã có vector khuôn mặt MobileFaceNet (192 chiều) hay chưa.
   bool get hasFaceEmbedding =>
@@ -52,7 +81,9 @@ class UserAccount {
     List<double>? faceSignature,
     bool clearFaceSignature = false,
     String? pinHash,
+    String? managedPinCode,
     bool? requireDualFactor,
+    bool? isLocked,
   }) {
     return UserAccount(
       username: username,
@@ -66,7 +97,9 @@ class UserAccount {
       faceSignature:
           clearFaceSignature ? null : (faceSignature ?? this.faceSignature),
       pinHash: pinHash ?? this.pinHash,
+      managedPinCode: managedPinCode ?? this.managedPinCode,
       requireDualFactor: requireDualFactor ?? this.requireDualFactor,
+      isLocked: isLocked ?? this.isLocked,
     );
   }
 
@@ -80,7 +113,9 @@ class UserAccount {
         'faceImagePath': faceImagePath,
         'faceSignature': faceSignature,
         'pinHash': pinHash,
+        'managedPinCode': managedPinCode,
         'requireDualFactor': requireDualFactor,
+        'isLocked': isLocked,
       };
 
   factory UserAccount.fromJson(Map<String, dynamic> json) {
@@ -96,7 +131,9 @@ class UserAccount {
           ?.map((e) => (e as num).toDouble())
           .toList(),
       pinHash: json['pinHash'] as String?,
+      managedPinCode: json['managedPinCode'] as String?,
       requireDualFactor: json['requireDualFactor'] as bool? ?? false,
+      isLocked: json['isLocked'] as bool? ?? false,
     );
   }
 }
