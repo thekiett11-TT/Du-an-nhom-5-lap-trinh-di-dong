@@ -2,25 +2,22 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../models/attendance_record.dart';
-import '../models/qr_session.dart';
 import '../models/user_account.dart';
-import '../services/auth_storage_service.dart';
-import 'attendance_failed_screen.dart';
-import 'attendance_success_screen.dart';
-import 'face_verify_screen.dart';
-import 'qr_scanner_screen.dart';
+import '../services/sync_service.dart';
+import 'unified_attendance_screen.dart';
 
 class CheckinTab extends StatefulWidget {
   final UserAccount user;
   final VoidCallback onGoToProfile;
   final VoidCallback onGoToQrGenerator;
+  final VoidCallback? onGoToManager;
 
   const CheckinTab({
     super.key,
     required this.user,
     required this.onGoToProfile,
     required this.onGoToQrGenerator,
+    this.onGoToManager,
   });
 
   @override
@@ -28,128 +25,43 @@ class CheckinTab extends StatefulWidget {
 }
 
 class _CheckinTabState extends State<CheckinTab> {
-  final _storage = AuthStorageService();
-  bool _isBusy = false;
+  final _syncService = SyncService();
+  int _pendingSyncCount = 0;
 
-  Future<void> _startAttendanceFlow() async {
-    final hasFace = widget.user.faceImagePath != null &&
-        File(widget.user.faceImagePath!).existsSync();
+  @override
+  void initState() {
+    super.initState();
+    _refreshPendingCount();
+  }
 
-    if (!hasFace) {
-      final goProfile = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Chưa có ảnh khuôn mặt'),
-          content: const Text(
-            'Bạn cần lưu ảnh khuôn mặt trong phần Hồ sơ trước khi điểm danh để hệ thống đối chiếu.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Để sau'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Đi tới Hồ sơ'),
-            ),
-          ],
+  Future<void> _refreshPendingCount() async {
+    final count = await _syncService.getPendingCount();
+    if (!mounted) return;
+    setState(() => _pendingSyncCount = count);
+  }
+
+  Future<void> _openUnifiedPipeline() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => UnifiedAttendanceScreen(
+          currentUser: widget.user,
+          onGoToProfile: widget.onGoToProfile,
         ),
-      );
-      if (goProfile == true) {
-        widget.onGoToProfile();
-      }
-      return;
-    }
+      ),
+    );
+    await _refreshPendingCount();
+  }
 
-    setState(() => _isBusy = true);
-    try {
-      // Bước 1: Quét mã QR bằng Google ML Kit Barcode Scanning
-      final session = await Navigator.of(context).push<QrSession>(
-        MaterialPageRoute(builder: (_) => const QrScannerScreen()),
-      );
-      if (session == null || !mounted) return;
-
-      // Kiểm tra xem tài khoản đã điểm danh phiên này chưa
-      final alreadyCheckedIn = await _storage.hasCheckedInSession(
-        widget.user.username,
-        session.sessionId,
-      );
-      if (!mounted) return;
-      if (alreadyCheckedIn) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Tài khoản ${widget.user.username} đã điểm danh phiên "${session.title}" trước đó rồi!',
-            ),
-            backgroundColor: Colors.orange,
-          ),
-        );
-        return;
-      }
-
-      // Chờ camera QR giải phóng hoàn toàn trước khi mở camera trước
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      if (!mounted) return;
-
-      // Bước 2: Xác thực khuôn mặt bằng Google ML Kit Face Detection
-      final faceResult = await Navigator.of(context).push<FaceVerifyResult>(
-        MaterialPageRoute(
-          builder: (_) => FaceVerifyScreen(
-            isRegistration: false,
-            title: 'Bước 2: Xác thực khuôn mặt',
-            expectedSignature: widget.user.faceSignature,
-          ),
-        ),
-      );
-      if (faceResult == null || !mounted) return;
-
-      if (!faceResult.matched) {
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => AttendanceFailedScreen(
-              user: widget.user,
-              session: session,
-              reason: faceResult.failureReason ??
-                  'Khuôn mặt không khớp với ảnh hồ sơ đã đăng ký.',
-              capturedPhotoPath: faceResult.photoPath,
-            ),
-          ),
-        );
-        return;
-      }
-
-      // Bước 3: Lưu ảnh điểm danh & ghi nhận kết quả
-      final savedPhotoPath = await _storage.saveCheckInPhoto(
-        widget.user.username,
-        File(faceResult.photoPath),
-      );
-
-      final record = AttendanceRecord(
-        id: 'ATT-${DateTime.now().millisecondsSinceEpoch}',
-        username: widget.user.username,
-        fullName: widget.user.fullName,
-        studentCode: widget.user.studentCode,
-        sessionId: session.sessionId,
-        sessionTitle: session.title,
-        timestamp: DateTime.now(),
-        checkInPhotoPath: savedPhotoPath,
-        faceMatched: true,
-      );
-
-      await _storage.addAttendanceRecord(record);
-      if (!mounted) return;
-
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => AttendanceSuccessScreen(
-            user: widget.user,
-            record: record,
-          ),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
-    }
+  Future<void> _syncPendingNow() async {
+    final result = await _syncService.syncPendingRecords();
+    await _refreshPendingCount();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.message),
+        backgroundColor: result.isOnline ? Colors.green : Colors.orange,
+      ),
+    );
   }
 
   @override
@@ -160,7 +72,15 @@ class _CheckinTabState extends State<CheckinTab> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Điểm danh QR & Face'),
+        title: const Text('Điểm danh Đa lớp'),
+        actions: [
+          if (_pendingSyncCount > 0)
+            TextButton.icon(
+              onPressed: _syncPendingNow,
+              icon: const Icon(Icons.cloud_upload_outlined),
+              label: Text('Đồng bộ ($_pendingSyncCount)'),
+            ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
@@ -177,13 +97,21 @@ class _CheckinTabState extends State<CheckinTab> {
                 children: [
                   CircleAvatar(
                     radius: 30,
-                    backgroundColor: colorScheme.primary,
+                    backgroundColor: widget.user.isSuperManager
+                        ? Colors.deepPurple
+                        : colorScheme.primary,
                     backgroundImage: hasFace
                         ? FileImage(File(widget.user.faceImagePath!))
                         : null,
                     child: hasFace
                         ? null
-                        : const Icon(Icons.person, color: Colors.white, size: 30),
+                        : Icon(
+                            widget.user.isManager
+                                ? Icons.admin_panel_settings
+                                : Icons.person,
+                            color: Colors.white,
+                            size: 30,
+                          ),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -206,25 +134,54 @@ class _CheckinTabState extends State<CheckinTab> {
                           ),
                         ),
                         const SizedBox(height: 6),
-                        Row(
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 4,
                           children: [
-                            Icon(
-                              hasFace
-                                  ? Icons.verified_user
-                                  : Icons.warning_amber_rounded,
-                              size: 16,
-                              color: hasFace ? Colors.green : Colors.orange,
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  hasFace
+                                      ? Icons.verified_user
+                                      : Icons.face_retouching_off,
+                                  size: 15,
+                                  color: hasFace ? Colors.green : Colors.orange,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  hasFace
+                                      ? 'Face AI sẵn sàng'
+                                      : 'Chưa có Face (dùng PIN)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color:
+                                        hasFace ? Colors.green : Colors.orange,
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 6),
-                            Text(
-                              hasFace
-                                  ? 'Đã lưu ảnh khuôn mặt'
-                                  : 'Chưa lưu ảnh khuôn mặt',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: hasFace ? Colors.green : Colors.orange,
-                              ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.pin_outlined,
+                                  size: 15,
+                                  color: Colors.indigo,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  widget.user.hasPin
+                                      ? 'PIN SHA-256 sẵn sàng'
+                                      : 'Chưa cài PIN',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.indigo,
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -235,7 +192,29 @@ class _CheckinTabState extends State<CheckinTab> {
               ),
             ),
           ),
-          const SizedBox(height: 24),
+          if (_pendingSyncCount > 0) ...[
+            const SizedBox(height: 12),
+            Card(
+              elevation: 0,
+              color: Colors.orange.withValues(alpha: 0.14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: const BorderSide(color: Colors.orange),
+              ),
+              child: ListTile(
+                leading: const Icon(Icons.cloud_off, color: Colors.deepOrange),
+                title: Text(
+                  '$_pendingSyncCount bản ghi đang chờ đồng bộ Offline',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                trailing: TextButton(
+                  onPressed: _syncPendingNow,
+                  child: const Text('Đồng bộ'),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 20),
           Card(
             elevation: 0,
             color: colorScheme.surfaceContainerLow,
@@ -249,38 +228,43 @@ class _CheckinTabState extends State<CheckinTab> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Icon(
-                    Icons.qr_code_2_rounded,
-                    size: 72,
+                    Icons.layers_rounded,
+                    size: 64,
                     color: colorScheme.primary,
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   const Text(
-                    'Quy trình điểm danh 2 bước',
+                    'Xác thực Đa lớp Liên kết (3 Tầng)',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                   _stepTile(
                     '1',
-                    'Quét mã QR do app tạo (Google ML Kit Barcode)',
+                    'Tầng 1 — Định danh & Bối cảnh: Kiểm tra GPS/Wi-Fi + Quét QR/Barcode',
                   ),
                   const SizedBox(height: 8),
                   _stepTile(
                     '2',
-                    'Xác thực khuôn mặt (Google ML Kit Face Detection)',
+                    'Tầng 2 — Xác thực động: Ưu tiên Khuôn mặt AI, tự chuyển PIN 4 số khi lỗi/tối hoặc Bảo mật kép',
+                  ),
+                  const SizedBox(height: 8),
+                  _stepTile(
+                    '3',
+                    'Tầng 3 — Đồng bộ Offline-First: Lưu cục bộ khi mất mạng & tự đẩy lên server',
                   ),
                   const SizedBox(height: 20),
                   FilledButton.icon(
-                    onPressed: _isBusy ? null : _startAttendanceFlow,
+                    onPressed: _openUnifiedPipeline,
                     icon: const Icon(Icons.qr_code_scanner),
-                    label: const Text('Bắt đầu Điểm danh ngay'),
+                    label: const Text('Mở Màn hình Điểm danh 3 Tầng'),
                     style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 16),
                       textStyle: const TextStyle(
-                        fontSize: 16,
+                        fontSize: 15,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -289,18 +273,29 @@ class _CheckinTabState extends State<CheckinTab> {
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
+          if (widget.onGoToManager != null) ...[
+            FilledButton.tonalIcon(
+              onPressed: widget.onGoToManager,
+              icon: const Icon(Icons.admin_panel_settings),
+              label: const Text('Mở Bảng điều khiển Quản lý & Thống kê'),
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 13),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
           if (!hasFace)
             OutlinedButton.icon(
               onPressed: widget.onGoToProfile,
               icon: const Icon(Icons.face_retouching_natural),
-              label: const Text('Đăng ký ảnh khuôn mặt ngay'),
+              label: const Text('Đăng ký ảnh khuôn mặt để bật Face AI'),
             ),
           const SizedBox(height: 8),
           OutlinedButton.icon(
             onPressed: widget.onGoToQrGenerator,
             icon: const Icon(Icons.qr_code),
-            label: const Text('Mở trang Tự tạo mã QR để test'),
+            label: const Text('Tạo mã QR phiên hoặc Thẻ NV để quét'),
           ),
         ],
       ),
@@ -309,13 +304,14 @@ class _CheckinTabState extends State<CheckinTab> {
 
   Widget _stepTile(String num, String text) {
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         CircleAvatar(
-          radius: 13,
+          radius: 12,
           child: Text(num, style: const TextStyle(fontSize: 12)),
         ),
         const SizedBox(width: 10),
-        Expanded(child: Text(text)),
+        Expanded(child: Text(text, style: const TextStyle(fontSize: 13))),
       ],
     );
   }

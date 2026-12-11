@@ -69,6 +69,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final demoAccounts = AuthStorageService.demoAccounts;
 
     return Scaffold(
       body: SafeArea(
@@ -95,13 +96,13 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Đăng nhập để điểm danh với Google ML Kit',
+                    'Hệ thống Xác thực Đa lớp Liên kết (QR/Barcode • Face AI • PIN)',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                         ),
                   ),
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 26),
                   Card(
                     elevation: 0,
                     color: colorScheme.surfaceContainerLow,
@@ -121,7 +122,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               textInputAction: TextInputAction.next,
                               decoration: const InputDecoration(
                                 labelText: 'Tên đăng nhập',
-                                hintText: 'Ví dụ: sv001',
+                                hintText: 'Ví dụ: quanly, nv005, sv001',
                                 prefixIcon: Icon(Icons.person_outline),
                                 border: OutlineInputBorder(),
                               ),
@@ -193,7 +194,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+                      color:
+                          colorScheme.primaryContainer.withValues(alpha: 0.45),
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
                         color: colorScheme.primary.withValues(alpha: 0.25),
@@ -225,21 +227,32 @@ class _LoginScreenState extends State<LoginScreen> {
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
-                          children: AuthStorageService.demoAccounts.map((acc) {
+                          children: demoAccounts.map((acc) {
                             return ActionChip(
-                              avatar: const Icon(Icons.account_circle, size: 18),
+                              avatar: Icon(
+                                acc.isSuperManager
+                                    ? Icons.admin_panel_settings
+                                    : Icons.account_circle,
+                                size: 18,
+                                color: acc.isSuperManager
+                                    ? Colors.deepPurple
+                                    : null,
+                              ),
                               label: Text('${acc.username} / ${acc.password}'),
                               onPressed: () => _fillDemoAccount(acc),
                             );
                           }).toList(),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 10),
                         Text(
-                          '• sv001: Nguyễn Văn An (Sinh viên)\n'
-                          '• sv002: Trần Thị Bình (Sinh viên)\n'
-                          '• admin: Lê Minh Tuấn (Giảng viên)',
+                          '• quanly (QL001): Phạm Quốc Bảo — Quản lý (PIN: 2468)\n'
+                          '• admin (GV001): Lê Minh Tuấn — Giảng viên (PIN: 1111)\n'
+                          '• nv005 (NV2026_05): Hoàng Minh Đức — Nhân viên (PIN: 2026)\n'
+                          '• sv001 (SV2026001): Nguyễn Văn An — Sinh viên (PIN: 1234)\n'
+                          '• sv002 (SV2026002): Trần Thị Bình — Sinh viên (PIN: 1234)',
                           style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                 color: colorScheme.onSurfaceVariant,
+                                height: 1.4,
                               ),
                         ),
                       ],
