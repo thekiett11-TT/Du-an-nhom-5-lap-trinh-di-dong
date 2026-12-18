@@ -21,6 +21,19 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePassword = true;
   bool _isLoading = false;
   String? _errorMessage;
+  List<UserAccount> _quickAccounts = AuthStorageService.defaultSeedAccounts;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAccounts();
+  }
+
+  Future<void> _loadAccounts() async {
+    final list = await _storage.getAllAccounts();
+    if (!mounted) return;
+    setState(() => _quickAccounts = list);
+  }
 
   @override
   void dispose() {
@@ -37,7 +50,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _errorMessage = null;
     });
 
-    final user = await _storage.login(
+    final result = await _storage.loginWithStatus(
       _usernameController.text,
       _passwordController.text,
     );
@@ -48,14 +61,15 @@ class _LoginScreenState extends State<LoginScreen> {
       _isLoading = false;
     });
 
-    if (user == null) {
+    if (result.user == null) {
       setState(() {
-        _errorMessage = 'Sai tên đăng nhập hoặc mật khẩu!';
+        _errorMessage =
+            result.errorMessage ?? 'Sai tên đăng nhập hoặc mật khẩu!';
       });
       return;
     }
 
-    widget.onLoginSuccess(user);
+    widget.onLoginSuccess(result.user!);
   }
 
   void _fillDemoAccount(UserAccount account) {
@@ -225,9 +239,14 @@ class _LoginScreenState extends State<LoginScreen> {
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
-                          children: AuthStorageService.demoAccounts.map((acc) {
+                          children: _quickAccounts.map((acc) {
                             return ActionChip(
-                              avatar: const Icon(Icons.account_circle, size: 18),
+                              avatar: Icon(
+                                acc.isLocked
+                                    ? Icons.lock
+                                    : Icons.account_circle,
+                                size: 18,
+                              ),
                               label: Text('${acc.username} / ${acc.password}'),
                               onPressed: () => _fillDemoAccount(acc),
                             );
@@ -235,9 +254,10 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          '• sv001: Nguyễn Văn An (Sinh viên)\n'
-                          '• sv002: Trần Thị Bình (Sinh viên)\n'
-                          '• admin: Lê Minh Tuấn (Giảng viên)',
+                          _quickAccounts
+                              .map((acc) =>
+                                  '• ${acc.username}: ${acc.fullName} (${acc.role})${acc.isLocked ? " [ĐÃ KHÓA]" : ""}')
+                              .join('\n'),
                           style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                 color: colorScheme.onSurfaceVariant,
                               ),

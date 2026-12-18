@@ -22,7 +22,8 @@ class AttendanceSuccessScreen extends StatelessWidget {
     final timeStr = DateFormat('HH:mm:ss - dd/MM/yyyy').format(record.timestamp);
     final hasRegisteredPhoto = user.faceImagePath != null &&
         File(user.faceImagePath!).existsSync();
-    final hasCheckInPhoto = File(record.checkInPhotoPath).existsSync();
+    final hasCheckInPhoto = record.checkInPhotoPath.isNotEmpty &&
+        File(record.checkInPhotoPath).existsSync();
 
     return Scaffold(
       appBar: AppBar(
@@ -73,7 +74,41 @@ class AttendanceSuccessScreen extends StatelessWidget {
                   const Divider(),
                   _infoRow('Mã phiên QR', record.sessionId),
                   const Divider(),
-                  _infoRow('Thời gian', timeStr),
+                  _infoRow(
+                    'Phương thức',
+                    record.verificationMethod == 'FACE_AND_OTP_4_DIGIT'
+                        ? 'Khuôn mặt + Mã 4 số'
+                        : (record.verificationMethod == 'OTP_4_DIGIT'
+                            ? 'Mã 4 số (Quản lý)'
+                            : 'Khuôn mặt'),
+                  ),
+                  if (record.distanceMeters != null) ...[
+                    const Divider(),
+                    _infoRow(
+                      'Khoảng cách tới Quản lý',
+                      '${record.distanceMeters!.toStringAsFixed(1)} m (≤ 100 m)',
+                    ),
+                  ],
+                  if (record.networkName != null &&
+                      record.networkName!.isNotEmpty) ...[
+                    const Divider(),
+                    _infoRow('Mạng Wi-Fi', record.networkName!),
+                  ],
+                  const Divider(),
+                  _infoRow('Giờ vào ca', timeStr),
+                  if (record.checkOutTime != null) ...[
+                    const Divider(),
+                    _infoRow(
+                      'Giờ ra ca',
+                      DateFormat('HH:mm:ss - dd/MM/yyyy')
+                          .format(record.checkOutTime!),
+                    ),
+                    const Divider(),
+                    _infoRow(
+                      'Tổng giờ làm',
+                      '${record.workedHours.toStringAsFixed(2)} giờ',
+                    ),
+                  ],
                 ],
               ),
             ),

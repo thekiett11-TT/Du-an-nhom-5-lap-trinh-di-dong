@@ -99,10 +99,19 @@ class AttendanceFailedScreen extends StatelessWidget {
           ],
           const SizedBox(height: 24),
           FilledButton.icon(
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: () => Navigator.of(context).pop(true),
+            icon: const Icon(Icons.pin_outlined),
+            label: const Text('Xác thực bằng mã 4 số từ Quản lý'),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 15),
+            ),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).pop(false),
             icon: const Icon(Icons.home_outlined),
             label: const Text('Quay về trang chủ'),
-            style: FilledButton.styleFrom(
+            style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 15),
             ),
           ),

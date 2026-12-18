@@ -13,12 +13,14 @@ class FaceVerifyResult {
   final List<double>? faceSignature;
   final bool matched;
   final String? failureReason;
+  final bool switchToOtp;
 
   const FaceVerifyResult({
     required this.photoPath,
     this.faceSignature,
     this.matched = true,
     this.failureReason,
+    this.switchToOtp = false,
   });
 }
 
@@ -465,6 +467,37 @@ class _FaceVerifyScreenState extends State<FaceVerifyScreen> {
                     ),
                   ),
                 ),
+                if (!widget.isRegistration) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _isCapturing
+                          ? null
+                          : () async {
+                              await _releaseCamera();
+                              if (!context.mounted) return;
+                              Navigator.of(context).pop(
+                                const FaceVerifyResult(
+                                  photoPath: '',
+                                  matched: false,
+                                  switchToOtp: true,
+                                ),
+                              );
+                            },
+                      icon: const Icon(Icons.pin_outlined, color: Colors.white),
+                      label: const Text(
+                        'Không quét được mặt? Chọn Cách 2: Mã 4 số',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: Colors.black.withValues(alpha: 0.55),
+                        side: const BorderSide(color: Colors.white70),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

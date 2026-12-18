@@ -27,12 +27,13 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
     _reload();
   }
 
+  bool get _canViewAll =>
+      widget.currentUser.isAdmin || widget.currentUser.isManager;
+
   void _reload() {
     setState(() {
       _recordsFuture = _storage.getAttendanceRecords(
-        username: widget.currentUser.username == 'admin'
-            ? null
-            : widget.currentUser.username,
+        username: _canViewAll ? null : widget.currentUser.username,
       );
     });
   }
@@ -44,7 +45,7 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.currentUser.username == 'admin'
+          _canViewAll
               ? 'Lịch sử điểm danh (Tất cả)'
               : 'Lịch sử điểm danh',
         ),
@@ -87,7 +88,8 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
             separatorBuilder: (_, _) => const SizedBox(height: 10),
             itemBuilder: (context, index) {
               final r = records[index];
-              final hasPhoto = File(r.checkInPhotoPath).existsSync();
+              final hasPhoto = r.checkInPhotoPath.isNotEmpty &&
+                  File(r.checkInPhotoPath).existsSync();
 
               return Card(
                 elevation: 0,
@@ -125,9 +127,20 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                       const SizedBox(height: 4),
                       Text('${r.fullName} (${r.studentCode})'),
                       Text(
-                        timeFormat.format(r.timestamp),
+                        r.checkOutTime != null
+                            ? '${timeFormat.format(r.timestamp)} -> ${DateFormat('HH:mm').format(r.checkOutTime!)} (${r.workedHours.toStringAsFixed(2)}h)'
+                            : 'Vào: ${timeFormat.format(r.timestamp)} • Chưa ra ca',
                         style: const TextStyle(fontSize: 12),
                       ),
+                      if (r.verificationMethod.contains('OTP'))
+                        Text(
+                          'Mã 4 số${r.distanceMeters != null ? " • ${r.distanceMeters!.toStringAsFixed(1)} m" : ""}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context).colorScheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                     ],
                   ),
                   trailing: const Chip(
