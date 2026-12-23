@@ -156,7 +156,6 @@ class EmployeePayrollSummary {
   final double hourlyRate;
   final int validDays;
   final int missingCheckOutCount;
-  final int otpUsedCount;
   final int manualEditCount;
   final double regularHours;
   final double overtimeHours;
@@ -174,7 +173,6 @@ class EmployeePayrollSummary {
     required this.hourlyRate,
     required this.validDays,
     required this.missingCheckOutCount,
-    required this.otpUsedCount,
     required this.manualEditCount,
     required this.regularHours,
     required this.overtimeHours,
@@ -188,15 +186,12 @@ class EmployeePayrollSummary {
   double get totalHours => regularHours + overtimeHours;
 
   bool get hasWarnings =>
-      missingCheckOutCount > 0 || otpUsedCount > 0 || manualEditCount > 0;
+      missingCheckOutCount > 0 || manualEditCount > 0;
 
   String get warningNote {
     final parts = <String>[];
     if (missingCheckOutCount > 0) {
       parts.add('Thiếu giờ ra: $missingCheckOutCount');
-    }
-    if (otpUsedCount > 0) {
-      parts.add('Mã 4 số: $otpUsedCount');
     }
     if (manualEditCount > 0) {
       parts.add('Sửa tay: $manualEditCount');

@@ -8,11 +8,14 @@ class AttendanceRecord {
   final DateTime timestamp; // Thời gian vào ca (check-in)
   final DateTime? checkOutTime; // Thời gian ra ca (check-out)
   final String checkInPhotoPath;
-  final bool faceMatched;
   final String verificationMethod;
-  final String? otpCode;
-  final double? distanceMeters;
-  final String? networkName;
+  final double? matchScore; // Độ tương đồng Face ID (0..1)
+  final double? checkInLatitude;
+  final double? checkInLongitude;
+  final String? checkInAddress;
+  final double? checkOutLatitude;
+  final double? checkOutLongitude;
+  final String? checkOutAddress;
   final double hourlyRate;
   final bool isManualEdited;
   final String? note;
@@ -26,12 +29,15 @@ class AttendanceRecord {
     required this.sessionTitle,
     required this.timestamp,
     this.checkOutTime,
-    required this.checkInPhotoPath,
-    required this.faceMatched,
-    this.verificationMethod = 'FACE',
-    this.otpCode,
-    this.distanceMeters,
-    this.networkName,
+    this.checkInPhotoPath = '',
+    this.verificationMethod = 'FACE_ID_1N',
+    this.matchScore,
+    this.checkInLatitude,
+    this.checkInLongitude,
+    this.checkInAddress,
+    this.checkOutLatitude,
+    this.checkOutLongitude,
+    this.checkOutAddress,
     this.hourlyRate = 50000,
     this.isManualEdited = false,
     this.note,
@@ -42,19 +48,45 @@ class AttendanceRecord {
 
   double get workedHours {
     if (!hasValidCheckOut) return 0;
-    final minutes = checkOutTime!.difference(timestamp).inMinutes;
-    return minutes <= 0 ? 0 : minutes / 60.0;
+    final seconds = checkOutTime!.difference(timestamp).inSeconds;
+    return seconds <= 0 ? 0 : seconds / 3600.0;
+  }
+
+  String get methodDisplayLabel {
+    if (matchScore != null) {
+      return 'Face ID (${(matchScore! * 100).toStringAsFixed(1)}%)';
+    }
+    return verificationMethod == 'FACE_ID_1N' ? 'Face ID 1:N' : verificationMethod;
+  }
+
+  String? get checkInLocationLabel =>
+      _formatLocation(checkInLatitude, checkInLongitude, checkInAddress);
+
+  String? get checkOutLocationLabel =>
+      _formatLocation(checkOutLatitude, checkOutLongitude, checkOutAddress);
+
+  static String? _formatLocation(double? lat, double? lng, String? address) {
+    if (lat == null || lng == null) return null;
+    final coords = '${lat.toStringAsFixed(6)}, ${lng.toStringAsFixed(6)}';
+    final cleanAddr = address?.trim();
+    if (cleanAddr != null && cleanAddr.isNotEmpty) {
+      return '$cleanAddr ($coords)';
+    }
+    return coords;
   }
 
   AttendanceRecord copyWith({
     DateTime? timestamp,
     DateTime? checkOutTime,
     String? checkInPhotoPath,
-    bool? faceMatched,
     String? verificationMethod,
-    String? otpCode,
-    double? distanceMeters,
-    String? networkName,
+    double? matchScore,
+    double? checkInLatitude,
+    double? checkInLongitude,
+    String? checkInAddress,
+    double? checkOutLatitude,
+    double? checkOutLongitude,
+    String? checkOutAddress,
     double? hourlyRate,
     bool? isManualEdited,
     String? note,
@@ -69,11 +101,14 @@ class AttendanceRecord {
       timestamp: timestamp ?? this.timestamp,
       checkOutTime: checkOutTime ?? this.checkOutTime,
       checkInPhotoPath: checkInPhotoPath ?? this.checkInPhotoPath,
-      faceMatched: faceMatched ?? this.faceMatched,
       verificationMethod: verificationMethod ?? this.verificationMethod,
-      otpCode: otpCode ?? this.otpCode,
-      distanceMeters: distanceMeters ?? this.distanceMeters,
-      networkName: networkName ?? this.networkName,
+      matchScore: matchScore ?? this.matchScore,
+      checkInLatitude: checkInLatitude ?? this.checkInLatitude,
+      checkInLongitude: checkInLongitude ?? this.checkInLongitude,
+      checkInAddress: checkInAddress ?? this.checkInAddress,
+      checkOutLatitude: checkOutLatitude ?? this.checkOutLatitude,
+      checkOutLongitude: checkOutLongitude ?? this.checkOutLongitude,
+      checkOutAddress: checkOutAddress ?? this.checkOutAddress,
       hourlyRate: hourlyRate ?? this.hourlyRate,
       isManualEdited: isManualEdited ?? this.isManualEdited,
       note: note ?? this.note,
@@ -90,11 +125,14 @@ class AttendanceRecord {
         'timestamp': timestamp.millisecondsSinceEpoch,
         'checkOutTime': checkOutTime?.millisecondsSinceEpoch,
         'checkInPhotoPath': checkInPhotoPath,
-        'faceMatched': faceMatched,
         'verificationMethod': verificationMethod,
-        'otpCode': otpCode,
-        'distanceMeters': distanceMeters,
-        'networkName': networkName,
+        'matchScore': matchScore,
+        'checkInLatitude': checkInLatitude,
+        'checkInLongitude': checkInLongitude,
+        'checkInAddress': checkInAddress,
+        'checkOutLatitude': checkOutLatitude,
+        'checkOutLongitude': checkOutLongitude,
+        'checkOutAddress': checkOutAddress,
         'hourlyRate': hourlyRate,
         'isManualEdited': isManualEdited,
         'note': note,
@@ -112,12 +150,16 @@ class AttendanceRecord {
       checkOutTime: json['checkOutTime'] != null
           ? DateTime.fromMillisecondsSinceEpoch(json['checkOutTime'] as int)
           : null,
-      checkInPhotoPath: json['checkInPhotoPath'] as String,
-      faceMatched: json['faceMatched'] as bool? ?? true,
-      verificationMethod: json['verificationMethod'] as String? ?? 'FACE',
-      otpCode: json['otpCode'] as String?,
-      distanceMeters: (json['distanceMeters'] as num?)?.toDouble(),
-      networkName: json['networkName'] as String?,
+      checkInPhotoPath: json['checkInPhotoPath'] as String? ?? '',
+      verificationMethod:
+          json['verificationMethod'] as String? ?? 'FACE_ID_1N',
+      matchScore: (json['matchScore'] as num?)?.toDouble(),
+      checkInLatitude: (json['checkInLatitude'] as num?)?.toDouble(),
+      checkInLongitude: (json['checkInLongitude'] as num?)?.toDouble(),
+      checkInAddress: json['checkInAddress'] as String?,
+      checkOutLatitude: (json['checkOutLatitude'] as num?)?.toDouble(),
+      checkOutLongitude: (json['checkOutLongitude'] as num?)?.toDouble(),
+      checkOutAddress: json['checkOutAddress'] as String?,
       hourlyRate: (json['hourlyRate'] as num?)?.toDouble() ?? 50000,
       isManualEdited: json['isManualEdited'] as bool? ?? false,
       note: json['note'] as String?,

@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/payroll_models.dart';
 import '../models/user_account.dart';
 import '../services/auth_storage_service.dart';
+import 'face_kiosk_screen.dart';
 
 class AdminAccountsScreen extends StatefulWidget {
   final UserAccount currentAdmin;
@@ -74,12 +77,16 @@ class _AdminAccountsScreenState extends State<AdminAccountsScreen> {
     final rateCtrl = TextEditingController(
       text: (existing?.hourlyRate ?? 50000).round().toString(),
     );
-    const roles = ['Công nhân / Sinh viên', 'Quản lý', 'Admin'];
+    final roles = UserAccount.availableRoles;
     var selectedRole = roles.contains(existing?.role)
         ? existing!.role
         : (existing?.isAdmin == true
             ? 'Admin'
             : (existing?.isManager == true ? 'Quản lý' : roles.first));
+    if (!isEdit) {
+      rateCtrl.text =
+          UserAccount.defaultHourlyRateForRole(selectedRole).round().toString();
+    }
 
     final saved = await showDialog<bool>(
       context: context,
@@ -128,14 +135,22 @@ class _AdminAccountsScreenState extends State<AdminAccountsScreen> {
                 DropdownButtonFormField<String>(
                   initialValue: selectedRole,
                   decoration: const InputDecoration(
-                    labelText: 'Vai trò',
+                    labelText: 'Vai trò (tự gợi ý mức lương)',
                     border: OutlineInputBorder(),
                   ),
                   items: roles
                       .map((r) => DropdownMenuItem(value: r, child: Text(r)))
                       .toList(),
                   onChanged: (val) {
-                    if (val != null) setDialogState(() => selectedRole = val);
+                    if (val != null) {
+                      setDialogState(() {
+                        selectedRole = val;
+                        rateCtrl.text =
+                            UserAccount.defaultHourlyRateForRole(val)
+                                .round()
+                                .toString();
+                      });
+                    }
                   },
                 ),
                 const SizedBox(height: 10),
@@ -144,6 +159,7 @@ class _AdminAccountsScreenState extends State<AdminAccountsScreen> {
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                     labelText: 'Mức lương (VNĐ / giờ)',
+                    helperText: 'Mặc định: NV 50.000 • Quản lý 80.000 • Admin 100.000 đ/h',
                     suffixText: 'đ/h',
                     border: OutlineInputBorder(),
                   ),
@@ -199,6 +215,57 @@ class _AdminAccountsScreenState extends State<AdminAccountsScreen> {
     if (saved == true) {
       await _reloadAll();
     }
+  }
+
+  Future<void> _registerFaceForAccount(UserAccount user) async {
+    final res = await Navigator.of(context).push<FaceEnrollResult>(
+      MaterialPageRoute(
+        builder: (_) => FaceKioskScreen.enroll(targetUser: user),
+      ),
+    );
+    if (res == null || !mounted) return;
+
+    final updated = await _storage.updateUserFaceTemplates(
+      username: user.username,
+      embeddings: res.embeddings,
+      faceImagePath: res.primaryPhotoPath,
+    );
+    if (!mounted) return;
+    if (updated != null) {
+      _showSnack(
+        'Đã đăng ký ${res.embeddings.length} góc khuôn mặt cho ${user.fullName}!',
+      );
+      await _reloadAll();
+    } else {
+      _showSnack('Không lưu được dữ liệu khuôn mặt.', isError: true);
+    }
+  }
+
+  Future<void> _clearFaceForAccount(UserAccount user) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xóa dữ liệu khuôn mặt?'),
+        content: Text(
+          'Xóa khuôn mặt đã đăng ký của ${user.fullName} (@${user.username}) khỏi CSDL máy chấm công?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Xóa mặt'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final res = await _storage.clearUserFaceTemplates(user.username);
+    if (!mounted) return;
+    _showSnack(res.message, isError: !res.success);
+    await _reloadAll();
   }
 
   Future<void> _toggleLockAccount(UserAccount user) async {
@@ -378,11 +445,29 @@ class _AdminAccountsScreenState extends State<AdminAccountsScreen> {
         .where((r) => r.status == EditRequestStatus.pending)
         .length;
 
+    if (!widget.currentAdmin.isAdmin) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Nhân sự & Đăng ký Face ID'),
+          actions: [
+            IconButton(
+              tooltip: 'Làm mới',
+              icon: const Icon(Icons.refresh),
+              onPressed: _reloadAll,
+            ),
+          ],
+        ),
+        body: _isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : _buildAccountsTab(context),
+      );
+    }
+
     return DefaultTabController(
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Quản trị hệ thống (Admin)'),
+          title: const Text('Quản trị nhân sự & Hệ thống'),
           actions: [
             IconButton(
               tooltip: 'Làm mới',
@@ -394,7 +479,7 @@ class _AdminAccountsScreenState extends State<AdminAccountsScreen> {
             tabs: [
               Tab(
                 icon: const Icon(Icons.manage_accounts_outlined),
-                text: 'Tài khoản (${_accounts.length})',
+                text: 'Nhân sự & Face ID (${_accounts.length})',
               ),
               Tab(
                 icon: const Icon(Icons.fact_check_outlined),
@@ -487,23 +572,33 @@ class _AdminAccountsScreenState extends State<AdminAccountsScreen> {
                       children: [
                         Row(
                           children: [
-                            CircleAvatar(
-                              backgroundColor: acc.isLocked
-                                  ? Colors.red.shade100
-                                  : colorScheme.primaryContainer,
-                              child: Icon(
-                                acc.isLocked
-                                    ? Icons.lock
-                                    : (acc.isAdmin
-                                        ? Icons.admin_panel_settings
-                                        : (acc.isManager
-                                            ? Icons.supervisor_account
-                                            : Icons.person)),
-                                color: acc.isLocked
-                                    ? Colors.red.shade700
-                                    : colorScheme.primary,
-                              ),
-                            ),
+                            Builder(builder: (_) {
+                              final hasPhoto = acc.faceImagePath != null &&
+                                  acc.faceImagePath!.isNotEmpty &&
+                                  File(acc.faceImagePath!).existsSync();
+                              return CircleAvatar(
+                                backgroundColor: acc.isLocked
+                                    ? Colors.red.shade100
+                                    : colorScheme.primaryContainer,
+                                backgroundImage: hasPhoto
+                                    ? FileImage(File(acc.faceImagePath!))
+                                    : null,
+                                child: !hasPhoto
+                                    ? Icon(
+                                        acc.isLocked
+                                            ? Icons.lock
+                                            : (acc.isAdmin
+                                                ? Icons.admin_panel_settings
+                                                : (acc.isManager
+                                                    ? Icons.supervisor_account
+                                                    : Icons.person)),
+                                        color: acc.isLocked
+                                            ? Colors.red.shade700
+                                            : colorScheme.primary,
+                                      )
+                                    : null,
+                              );
+                            }),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(
@@ -531,6 +626,21 @@ class _AdminAccountsScreenState extends State<AdminAccountsScreen> {
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
                                       color: colorScheme.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    acc.hasRegisteredFace
+                                        ? 'Face ID: Đã đăng ký (${acc.registeredFaceCount} góc)'
+                                        : 'Face ID: Chưa đăng ký khuôn mặt',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: acc.hasRegisteredFace
+                                          ? FontWeight.w600
+                                          : FontWeight.normal,
+                                      color: acc.hasRegisteredFace
+                                          ? Colors.teal.shade700
+                                          : Colors.orange.shade800,
                                     ),
                                   ),
                                 ],
@@ -577,6 +687,27 @@ class _AdminAccountsScreenState extends State<AdminAccountsScreen> {
                           spacing: 8,
                           runSpacing: 6,
                           children: [
+                            FilledButton.tonalIcon(
+                              onPressed: () => _registerFaceForAccount(acc),
+                              icon: const Icon(
+                                Icons.face_retouching_natural_rounded,
+                                size: 16,
+                              ),
+                              label: Text(
+                                acc.hasRegisteredFace
+                                    ? 'Chụp lại mặt'
+                                    : 'Đăng ký mặt',
+                              ),
+                            ),
+                            if (acc.hasRegisteredFace)
+                              OutlinedButton.icon(
+                                onPressed: () => _clearFaceForAccount(acc),
+                                icon: const Icon(
+                                  Icons.face_retouching_off_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text('Xóa mặt'),
+                              ),
                             OutlinedButton.icon(
                               onPressed: () =>
                                   _openAccountDialog(existing: acc),

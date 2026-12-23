@@ -675,10 +675,26 @@ class _ManagerPayrollScreenState extends State<ManagerPayrollScreen> {
                                   fontSize: 13,
                                 ),
                               ),
-                              subtitle: Text(
-                                '${r.workedHours.toStringAsFixed(2)} giờ • ${r.sessionTitle}'
-                                '${r.isManualEdited ? " • Sửa tay" : ""}',
-                                style: const TextStyle(fontSize: 12),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${r.workedHours.toStringAsFixed(2)} giờ • ${r.sessionTitle}'
+                                    '${r.isManualEdited ? " • Sửa tay" : ""}',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                  if (r.checkInLocationLabel != null)
+                                    Text(
+                                      'GPS vào: ${r.checkInLocationLabel}',
+                                      style: const TextStyle(fontSize: 11),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  Text(
+                                    'Xác thực: ${r.methodDisplayLabel}',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                ],
                               ),
                               trailing: TextButton(
                                 onPressed: () => _editOrRequestRecord(r),

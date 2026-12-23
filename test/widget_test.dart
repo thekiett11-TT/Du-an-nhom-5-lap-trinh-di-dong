@@ -1,47 +1,63 @@
 import 'package:demo_app_diem_danh/main.dart';
-import 'package:demo_app_diem_danh/models/qr_session.dart';
-import 'package:demo_app_diem_danh/services/mlkit_helper.dart';
+import 'package:demo_app_diem_danh/models/user_account.dart';
+import 'package:demo_app_diem_danh/services/face_recognition_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  test('QrSession encodes and parses valid app QR payload', () {
-    final now = DateTime.now();
-    final session = QrSession(
-      sessionId: 'SES-12345',
-      title: 'Lớp Flutter Sáng',
-      createdBy: 'admin',
-      createdAt: now,
-      expiresAt: now.add(const Duration(minutes: 30)),
-    );
-
-    final payload = session.toQrPayload();
-    final parsed = QrSession.tryParse(payload);
-
-    expect(parsed, isNotNull);
-    expect(parsed!.sessionId, 'SES-12345');
-    expect(parsed.title, 'Lớp Flutter Sáng');
-    expect(parsed.isExpired, isFalse);
-    expect(QrSession.tryParse('https://example.com'), isNull);
+  test('UserAccount returns tiered default hourly rates by role', () {
+    expect(UserAccount.defaultHourlyRateForRole('Công nhân / Sinh viên'), 50000);
+    expect(UserAccount.defaultHourlyRateForRole('Quản lý'), 80000);
+    expect(UserAccount.defaultHourlyRateForRole('Admin'), 100000);
   });
 
-  test('MlKitHelper face signature matching works within tolerance', () {
-    final a = [0.6, 0.7, 0.7, 0.5, 0.9, 0.9];
-    final close = [0.62, 0.72, 0.69, 0.51, 0.92, 0.89];
-    final far = [1.2, 1.5, 0.3, 1.1, 1.8, 0.4];
+  test('FaceRecognitionService 1:N matches enrolled user and rejects stranger', () {
+    final vecA = List<double>.generate(192, (i) => i == 0 ? 1.0 : 0.0);
+    final vecB = List<double>.generate(192, (i) => i == 1 ? 1.0 : 0.0);
+    final stranger = List<double>.generate(192, (i) => i == 2 ? 1.0 : 0.0);
 
-    expect(MlKitHelper.isFaceSignatureMatch(a, close), isTrue);
-    expect(MlKitHelper.isFaceSignatureMatch(a, far), isFalse);
+    final users = [
+      UserAccount(
+        username: 'sv001',
+        password: '123',
+        fullName: 'Nguyễn Văn An',
+        studentCode: 'NV001',
+        role: 'Công nhân / Sinh viên',
+        faceEmbeddings: [vecA],
+      ),
+      UserAccount(
+        username: 'sv002',
+        password: '123',
+        fullName: 'Trần Thị Bình',
+        studentCode: 'NV002',
+        role: 'Công nhân / Sinh viên',
+        faceEmbeddings: [vecB],
+      ),
+    ];
+
+    final matchA = FaceRecognitionService.instance.findBestMatch(vecA, users);
+    expect(matchA.isMatched, isTrue);
+    expect(matchA.matchedUser!.studentCode, 'NV001');
+
+    final matchB = FaceRecognitionService.instance.findBestMatch(vecB, users);
+    expect(matchB.isMatched, isTrue);
+    expect(matchB.matchedUser!.studentCode, 'NV002');
+
+    final noMatch =
+        FaceRecognitionService.instance.findBestMatch(stranger, users);
+    expect(noMatch.isMatched, isFalse);
+    expect(noMatch.matchedUser, isNull);
   });
 
-  testWidgets('App shows login screen with demo accounts', (tester) async {
+  testWidgets('App shows Face ID Kiosk login screen with demo accounts',
+      (tester) async {
     SharedPreferences.setMockInitialValues({});
 
     await tester.pumpWidget(const DiemDanhApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('Điểm Danh QR & Face'), findsOneWidget);
+    expect(find.text('Máy Chấm Công Face ID'), findsOneWidget);
     expect(find.text('Đăng nhập'), findsOneWidget);
-    expect(find.text('sv001 / 123456'), findsOneWidget);
+    expect(find.text('admin / 123456'), findsOneWidget);
   });
 }

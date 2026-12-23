@@ -95,13 +95,13 @@ class _LoginScreenState extends State<LoginScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Icon(
-                    Icons.qr_code_scanner_rounded,
+                    Icons.face_retouching_natural_rounded,
                     size: 72,
                     color: colorScheme.primary,
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Điểm Danh QR & Face',
+                    'Máy Chấm Công Face ID',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                           fontWeight: FontWeight.bold,
@@ -109,13 +109,13 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Đăng nhập để điểm danh với Google ML Kit',
+                    'Chấm công nhận diện khuôn mặt 1:N, ghi nhận GPS & tính lương',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                         ),
                   ),
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 24),
                   Card(
                     elevation: 0,
                     color: colorScheme.surfaceContainerLow,
@@ -135,7 +135,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               textInputAction: TextInputAction.next,
                               decoration: const InputDecoration(
                                 labelText: 'Tên đăng nhập',
-                                hintText: 'Ví dụ: sv001',
+                                hintText: 'Ví dụ: admin hoặc ql001',
                                 prefixIcon: Icon(Icons.person_outline),
                                 border: OutlineInputBorder(),
                               ),
@@ -207,7 +207,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+                      color:
+                          colorScheme.primaryContainer.withValues(alpha: 0.45),
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
                         color: colorScheme.primary.withValues(alpha: 0.25),
@@ -244,7 +245,9 @@ class _LoginScreenState extends State<LoginScreen> {
                               avatar: Icon(
                                 acc.isLocked
                                     ? Icons.lock
-                                    : Icons.account_circle,
+                                    : (acc.hasRegisteredFace
+                                        ? Icons.face
+                                        : Icons.account_circle),
                                 size: 18,
                               ),
                               label: Text('${acc.username} / ${acc.password}'),
@@ -256,11 +259,12 @@ class _LoginScreenState extends State<LoginScreen> {
                         Text(
                           _quickAccounts
                               .map((acc) =>
-                                  '• ${acc.username}: ${acc.fullName} (${acc.role})${acc.isLocked ? " [ĐÃ KHÓA]" : ""}')
+                                  '• ${acc.username}: ${acc.fullName} (${acc.role})${acc.hasRegisteredFace ? " [Đã có Face ID]" : ""}')
                               .join('\n'),
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
                         ),
                       ],
                     ),

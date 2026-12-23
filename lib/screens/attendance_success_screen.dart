@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/attendance_record.dart';
 import '../models/user_account.dart';
@@ -20,10 +20,11 @@ class AttendanceSuccessScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final timeStr = DateFormat('HH:mm:ss - dd/MM/yyyy').format(record.timestamp);
-    final hasRegisteredPhoto = user.faceImagePath != null &&
-        File(user.faceImagePath!).existsSync();
-    final hasCheckInPhoto = record.checkInPhotoPath.isNotEmpty &&
-        File(record.checkInPhotoPath).existsSync();
+    final isCheckOut = record.checkOutTime != null;
+    final photoPath = record.checkInPhotoPath.isNotEmpty
+        ? record.checkInPhotoPath
+        : (user.faceImagePath ?? '');
+    final hasPhoto = photoPath.isNotEmpty && File(photoPath).existsSync();
 
     return Scaffold(
       appBar: AppBar(
@@ -32,27 +33,51 @@ class AttendanceSuccessScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(24),
         children: [
-          const Icon(
-            Icons.check_circle_rounded,
-            size: 88,
-            color: Colors.green,
+          Center(
+            child: Stack(
+              alignment: Alignment.bottomRight,
+              children: [
+                CircleAvatar(
+                  radius: 52,
+                  backgroundColor: Colors.green.withValues(alpha: 0.14),
+                  backgroundImage:
+                      hasPhoto ? FileImage(File(photoPath)) : null,
+                  child: !hasPhoto
+                      ? const Icon(
+                          Icons.check_circle_rounded,
+                          size: 64,
+                          color: Colors.green,
+                        )
+                      : null,
+                ),
+                const CircleAvatar(
+                  radius: 18,
+                  backgroundColor: Colors.green,
+                  child: Icon(Icons.check, color: Colors.white, size: 22),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 14),
           Text(
-            'ĐIỂM DANH THÀNH CÔNG!',
+            isCheckOut
+                ? 'ĐÃ ĐIỂM DANH • RA CA THÀNH CÔNG!'
+                : 'ĐÃ ĐIỂM DANH • VÀO CA THÀNH CÔNG!',
             textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.bold,
                   color: Colors.green.shade700,
                 ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
-            'Tài khoản ${user.fullName} (${user.username}) đã được ghi nhận điểm danh.',
+            '${record.fullName} — Mã NV/SV: ${record.studentCode}',
             textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyLarge,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           Card(
             elevation: 0,
             color: colorScheme.surfaceContainerLow,
@@ -64,44 +89,38 @@ class AttendanceSuccessScreen extends StatelessWidget {
               padding: const EdgeInsets.all(16),
               child: Column(
                 children: [
+                  _infoRow(
+                    'Trạng thái',
+                    isCheckOut ? 'Đã điểm danh (Ra ca)' : 'Đã điểm danh (Vào ca)',
+                    valueColor: Colors.green.shade700,
+                  ),
+                  const Divider(),
                   _infoRow('Họ và tên', record.fullName),
                   const Divider(),
-                  _infoRow('Tài khoản', record.username),
+                  _infoRow('MSNV / MSSV', record.studentCode),
                   const Divider(),
-                  _infoRow('Mã SV / NV', record.studentCode),
+                  _infoRow('Vai trò', user.role),
                   const Divider(),
-                  _infoRow('Buổi điểm danh', record.sessionTitle),
-                  const Divider(),
-                  _infoRow('Mã phiên QR', record.sessionId),
-                  const Divider(),
-                  _infoRow(
-                    'Phương thức',
-                    record.verificationMethod == 'FACE_AND_OTP_4_DIGIT'
-                        ? 'Khuôn mặt + Mã 4 số'
-                        : (record.verificationMethod == 'OTP_4_DIGIT'
-                            ? 'Mã 4 số (Quản lý)'
-                            : 'Khuôn mặt'),
-                  ),
-                  if (record.distanceMeters != null) ...[
-                    const Divider(),
-                    _infoRow(
-                      'Khoảng cách tới Quản lý',
-                      '${record.distanceMeters!.toStringAsFixed(1)} m (≤ 100 m)',
-                    ),
-                  ],
-                  if (record.networkName != null &&
-                      record.networkName!.isNotEmpty) ...[
-                    const Divider(),
-                    _infoRow('Mạng Wi-Fi', record.networkName!),
-                  ],
+                  _infoRow('Xác thực', record.methodDisplayLabel),
                   const Divider(),
                   _infoRow('Giờ vào ca', timeStr),
+                  const Divider(),
+                  _infoRow(
+                    'Vị trí vào ca (GPS)',
+                    record.checkInLocationLabel ?? 'Chưa lấy được vị trí GPS',
+                  ),
                   if (record.checkOutTime != null) ...[
                     const Divider(),
                     _infoRow(
                       'Giờ ra ca',
                       DateFormat('HH:mm:ss - dd/MM/yyyy')
                           .format(record.checkOutTime!),
+                    ),
+                    const Divider(),
+                    _infoRow(
+                      'Vị trí ra ca (GPS)',
+                      record.checkOutLocationLabel ??
+                          'Chưa lấy được vị trí GPS',
                     ),
                     const Divider(),
                     _infoRow(
@@ -113,35 +132,21 @@ class AttendanceSuccessScreen extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              if (hasRegisteredPhoto)
-                Expanded(
-                  child: _photoBox(
-                    context,
-                    'Ảnh hồ sơ đã lưu',
-                    user.faceImagePath!,
-                  ),
-                ),
-              if (hasRegisteredPhoto && hasCheckInPhoto)
-                const SizedBox(width: 12),
-              if (hasCheckInPhoto)
-                Expanded(
-                  child: _photoBox(
-                    context,
-                    'Ảnh lúc điểm danh',
-                    record.checkInPhotoPath,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 28),
+          const SizedBox(height: 22),
           FilledButton.icon(
-            onPressed: () => Navigator.of(context).pop(),
-            icon: const Icon(Icons.home),
-            label: const Text('Quay về màn hình chính'),
+            onPressed: () => Navigator.of(context).pop(true),
+            icon: const Icon(Icons.face_retouching_natural_rounded),
+            label: const Text('Chấm công người tiếp theo'),
             style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).pop(false),
+            icon: const Icon(Icons.home_outlined),
+            label: const Text('Quay về màn hình chính'),
+            style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
           ),
@@ -150,10 +155,11 @@ class AttendanceSuccessScreen extends StatelessWidget {
     );
   }
 
-  Widget _infoRow(String label, String value) {
+  Widget _infoRow(String label, String value, {Color? valueColor}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: const TextStyle(color: Colors.grey)),
@@ -162,32 +168,14 @@ class AttendanceSuccessScreen extends StatelessWidget {
             child: Text(
               value,
               textAlign: TextAlign.end,
-              style: const TextStyle(fontWeight: FontWeight.w600),
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: valueColor,
+              ),
             ),
           ),
         ],
       ),
-    );
-  }
-
-  Widget _photoBox(BuildContext context, String label, String path) {
-    return Column(
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(14),
-          child: Image.file(
-            File(path),
-            height: 150,
-            width: double.infinity,
-            fit: BoxFit.cover,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          label,
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
     );
   }
 }

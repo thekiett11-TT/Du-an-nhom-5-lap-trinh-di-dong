@@ -105,13 +105,11 @@ class PayrollExcelService {
 
       var validDays = 0;
       var missingCheckOut = 0;
-      var otpCount = 0;
       var manualCount = 0;
       var regularHours = 0.0;
       var overtimeHours = 0.0;
 
       for (final r in records) {
-        if (r.verificationMethod.contains('OTP')) otpCount++;
         if (r.isManualEdited) manualCount++;
 
         if (!r.hasValidCheckOut) {
@@ -142,7 +140,6 @@ class PayrollExcelService {
           hourlyRate: rate,
           validDays: validDays,
           missingCheckOutCount: missingCheckOut,
-          otpUsedCount: otpCount,
           manualEditCount: manualCount,
           regularHours: regularHours,
           overtimeHours: overtimeHours,
@@ -326,7 +323,7 @@ class PayrollExcelService {
     sb.write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>');
     sb.write('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">');
     sb.write('<cols>');
-    const widths = [13, 14, 24, 24, 12, 12, 12, 18, 28];
+    const widths = [13, 14, 24, 24, 12, 12, 12, 20, 32, 32, 26];
     for (var i = 0; i < widths.length; i++) {
       sb.write('<col min="${i + 1}" max="${i + 1}" width="${widths[i]}" customWidth="1"/>');
     }
@@ -337,11 +334,13 @@ class PayrollExcelService {
       'Ngày',
       'Mã NV/SV',
       'Họ và tên',
-      'Phiên chấm công',
+      'Ca làm việc',
       'Giờ vào',
       'Giờ ra',
       'Số giờ làm',
       'Phương thức',
+      'Vị trí vào (GPS)',
+      'Vị trí ra (GPS)',
       'Ghi chú',
     ];
     sb.write(_buildRow(1, [
@@ -352,9 +351,7 @@ class PayrollExcelService {
     var rowNum = 2;
     for (final s in summaries) {
       for (final r in s.records) {
-        final warn = !r.hasValidCheckOut ||
-            r.verificationMethod.contains('OTP') ||
-            r.isManualEdited;
+        final warn = !r.hasValidCheckOut || r.isManualEdited;
         final st = warn ? 4 : 3;
 
         final notes = <String>[];
@@ -374,8 +371,10 @@ class PayrollExcelService {
             style: st,
           ),
           _numCell('G$rowNum', _round2(r.workedHours), style: st),
-          _strCell('H$rowNum', r.verificationMethod, style: st),
-          _strCell('I$rowNum', notes.isEmpty ? 'Hợp lệ' : notes.join('; '), style: st),
+          _strCell('H$rowNum', r.methodDisplayLabel, style: st),
+          _strCell('I$rowNum', r.checkInLocationLabel ?? 'Chưa có GPS', style: st),
+          _strCell('J$rowNum', r.checkOutLocationLabel ?? '--', style: st),
+          _strCell('K$rowNum', notes.isEmpty ? 'Hợp lệ' : notes.join('; '), style: st),
         ]));
         rowNum++;
       }

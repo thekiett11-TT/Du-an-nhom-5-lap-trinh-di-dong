@@ -48,7 +48,7 @@ class _DiemDanhAppState extends State<DiemDanhApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Điểm Danh QR & Face',
+      title: 'Máy Chấm Công Face ID',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),

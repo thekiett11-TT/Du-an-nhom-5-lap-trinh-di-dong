@@ -24,7 +24,6 @@ class ActionResult {
 
 class AuthStorageService {
   static const String _keyLoggedInUser = 'logged_in_username';
-  static const String _keyUserPrefix = 'user_profile_';
   static const String _keyAccountsList = 'accounts_directory_v1';
   static const String _keyAttendanceList = 'attendance_records';
   static const String _keyLockedPeriods = 'locked_timesheet_periods_v1';
@@ -66,7 +65,6 @@ class AuthStorageService {
     ),
   ];
 
-  // Giữ alias tương thích cũ
   static List<UserAccount> get demoAccounts => defaultSeedAccounts;
 
   Future<List<UserAccount>> getAllAccounts({bool includeDeleted = false}) async {
@@ -90,7 +88,6 @@ class AuthStorageService {
         accounts = List<UserAccount>.from(defaultSeedAccounts);
       }
 
-      // Đảm bảo các tài khoản cốt lõi (như ql001, admin) có mặt nếu dữ liệu cũ thiếu
       var changed = false;
       for (final seed in defaultSeedAccounts) {
         final exists = accounts.any(
@@ -151,8 +148,7 @@ class AuthStorageService {
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyLoggedInUser, acc.username);
-    final fullProfile = await getUserProfile(acc.username);
-    return LoginResult(user: fullProfile);
+    return LoginResult(user: acc);
   }
 
   Future<UserAccount?> login(String username, String password) async {
@@ -183,34 +179,83 @@ class AuthStorageService {
       (u) => u.username.toLowerCase() == username.toLowerCase(),
     );
     if (baseMatch.isEmpty) return null;
-    final base = baseMatch.first;
-
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString('$_keyUserPrefix${base.username}');
-    if (raw == null) return base;
-
-    try {
-      final saved =
-          UserAccount.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-      final pathExists = saved.faceImagePath != null &&
-          await File(saved.faceImagePath!).exists();
-      return base.copyWith(
-        faceImagePath: pathExists ? saved.faceImagePath : null,
-        faceSignature: pathExists ? saved.faceSignature : null,
-      );
-    } catch (_) {
-      return base;
-    }
+    return baseMatch.first;
   }
 
-  // ==================== ADMIN: QUẢN LÝ TÀI KHOẢN ====================
+  // ==================== FACE ID (CSDL KHUÔN MẶT) ====================
+
+  Future<String> saveFacePhoto(String key, String sourcePath) async {
+    final dir = await getApplicationDocumentsDirectory();
+    final facesDir = Directory('${dir.path}/faces');
+    if (!await facesDir.exists()) {
+      await facesDir.create(recursive: true);
+    }
+    final safeKey = key.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final targetPath =
+        '${facesDir.path}/${safeKey}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+    await File(sourcePath).copy(targetPath);
+    return targetPath;
+  }
+
+  Future<UserAccount?> updateUserFaceTemplates({
+    required String username,
+    required List<List<double>> embeddings,
+    String? faceImagePath,
+  }) async {
+    final all = await getAllAccounts(includeDeleted: true);
+    final idx = all.indexWhere(
+      (a) => a.username.toLowerCase() == username.toLowerCase(),
+    );
+    if (idx == -1) return null;
+
+    String? persistedPhoto = all[idx].faceImagePath;
+    if (faceImagePath != null && faceImagePath.isNotEmpty) {
+      persistedPhoto = await saveFacePhoto('face_$username', faceImagePath);
+    }
+
+    final updated = all[idx].copyWith(
+      faceImagePath: persistedPhoto,
+      faceEmbeddings: embeddings,
+    );
+    all[idx] = updated;
+    await _saveAccounts(all);
+    return updated;
+  }
+
+  Future<ActionResult> clearUserFaceTemplates(String username) async {
+    final all = await getAllAccounts(includeDeleted: true);
+    final idx = all.indexWhere(
+      (a) => a.username.toLowerCase() == username.toLowerCase(),
+    );
+    if (idx == -1) {
+      return const ActionResult(
+        success: false,
+        message: 'Không tìm thấy tài khoản.',
+      );
+    }
+    all[idx] = all[idx].copyWith(clearFaceData: true);
+    await _saveAccounts(all);
+    return ActionResult(
+      success: true,
+      message: 'Đã xóa dữ liệu khuôn mặt của ${all[idx].fullName}.',
+    );
+  }
+
+  Future<List<UserAccount>> getEnrolledFaceAccounts() async {
+    final all = await getAllAccounts();
+    return all.where((a) => !a.isLocked && a.hasRegisteredFace).toList();
+  }
+
+  // ==================== QUẢN LÝ TÀI KHOẢN ====================
 
   Future<ActionResult> addAccount(UserAccount newAccount) async {
     final all = await getAllAccounts(includeDeleted: true);
     final uname = newAccount.username.trim().toLowerCase();
     final code = newAccount.studentCode.trim().toLowerCase();
 
-    if (uname.isEmpty || newAccount.password.isEmpty || newAccount.fullName.trim().isEmpty) {
+    if (uname.isEmpty ||
+        newAccount.password.isEmpty ||
+        newAccount.fullName.trim().isEmpty) {
       return const ActionResult(
         success: false,
         message: 'Vui lòng điền đầy đủ tài khoản, mật khẩu và họ tên.',
@@ -283,7 +328,7 @@ class AuthStorageService {
         targetUsername.toLowerCase() == currentAdminUsername.toLowerCase()) {
       return const ActionResult(
         success: false,
-        message: 'Không thể tự khóa tài khoản Admin đang đăng nhập.',
+        message: 'Không thể tự khóa tài khoản đang đăng nhập.',
       );
     }
 
@@ -307,7 +352,7 @@ class AuthStorageService {
       success: true,
       message: lock
           ? 'Đã khóa tài khoản $targetUsername.'
-          : 'Đã mở khóa và xóa trạng thái khóa cho $targetUsername.',
+          : 'Đã mở khóa tài khoản $targetUsername.',
     );
   }
 
@@ -318,7 +363,7 @@ class AuthStorageService {
     if (targetUsername.toLowerCase() == currentAdminUsername.toLowerCase()) {
       return const ActionResult(
         success: false,
-        message: 'Không thể tự xóa tài khoản Admin đang đăng nhập.',
+        message: 'Không thể tự xóa tài khoản đang đăng nhập.',
       );
     }
 
@@ -347,11 +392,11 @@ class AuthStorageService {
 
     final history = await getAttendanceRecords(username: target.username);
     if (history.isNotEmpty) {
-      // Xóa mềm để bảo toàn lịch sử chấm công & bảng lương cũ
       all[idx] = target.copyWith(
         isDeleted: true,
         isLocked: true,
-        lockReason: 'Tài khoản đã bị Admin xóa',
+        lockReason: 'Tài khoản đã bị xóa',
+        clearFaceData: true,
       );
       await _saveAccounts(all);
       return ActionResult(
@@ -369,85 +414,7 @@ class AuthStorageService {
     }
   }
 
-  /// Định danh nhân viên/sinh viên từ chuỗi quét QR hoặc Barcode.
-  Future<UserAccount?> findUserByIdentityCode(String rawCode) async {
-    final trimmed = rawCode.trim();
-    if (trimmed.isEmpty) return null;
-
-    final candidates = <String>{trimmed.toLowerCase()};
-
-    if (trimmed.toUpperCase().startsWith('EMP:')) {
-      final parts = trimmed.split(':');
-      if (parts.length >= 2 && parts[1].trim().isNotEmpty) {
-        candidates.add(parts[1].trim().toLowerCase());
-      }
-    }
-
-    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-      try {
-        final map = jsonDecode(trimmed) as Map<String, dynamic>;
-        for (final key in ['studentCode', 'employeeCode', 'code', 'username']) {
-          final val = map[key];
-          if (val is String && val.trim().isNotEmpty) {
-            candidates.add(val.trim().toLowerCase());
-          }
-        }
-      } catch (_) {}
-    }
-
-    final all = await getAllAccounts(includeDeleted: true);
-    for (final acc in all) {
-      final codeLower = acc.studentCode.toLowerCase();
-      final userLower = acc.username.toLowerCase();
-      if (candidates.contains(codeLower) || candidates.contains(userLower)) {
-        return getUserProfile(acc.username);
-      }
-    }
-    return null;
-  }
-
-  // ==================== ẢNH KHUÔN MẶT & CHẤM CÔNG ====================
-
-  Future<UserAccount> saveUserFacePhoto({
-    required UserAccount user,
-    required File sourceFile,
-    List<double>? faceSignature,
-  }) async {
-    final appDir = await getApplicationDocumentsDirectory();
-    final facesDir = Directory('${appDir.path}/faces');
-    if (!await facesDir.exists()) {
-      await facesDir.create(recursive: true);
-    }
-
-    final destPath =
-        '${facesDir.path}/${user.username}_face_${DateTime.now().millisecondsSinceEpoch}.jpg';
-    await sourceFile.copy(destPath);
-
-    final updated = user.copyWith(
-      faceImagePath: destPath,
-      faceSignature: faceSignature,
-    );
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      '$_keyUserPrefix${user.username}',
-      jsonEncode(updated.toJson()),
-    );
-    return updated;
-  }
-
-  Future<String> saveCheckInPhoto(String username, File sourceFile) async {
-    final appDir = await getApplicationDocumentsDirectory();
-    final checkinsDir = Directory('${appDir.path}/checkins');
-    if (!await checkinsDir.exists()) {
-      await checkinsDir.create(recursive: true);
-    }
-
-    final destPath =
-        '${checkinsDir.path}/${username}_${DateTime.now().millisecondsSinceEpoch}.jpg';
-    await sourceFile.copy(destPath);
-    return destPath;
-  }
+  // ==================== CHẤM CÔNG (KIOSK CHECK-IN / CHECK-OUT) ====================
 
   Future<void> addAttendanceRecord(AttendanceRecord record) async {
     final prefs = await SharedPreferences.getInstance();
@@ -489,18 +456,35 @@ class AuthStorageService {
     }
   }
 
-  Future<AttendanceRecord?> findRecordForSession(
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  /// Tìm ca đang mở (đã Check-in hôm nay nhưng chưa Check-out) của nhân viên.
+  Future<AttendanceRecord?> findOpenShiftToday(
     String username,
-    String sessionId,
+    DateTime now,
   ) async {
     final records = await getAttendanceRecords(username: username);
-    final match = records.where((r) => r.sessionId == sessionId);
-    return match.isEmpty ? null : match.first;
+    for (final r in records) {
+      if (_isSameDay(r.timestamp, now) && r.checkOutTime == null) {
+        return r;
+      }
+    }
+    return null;
   }
 
-  Future<bool> hasCheckedInSession(String username, String sessionId) async {
-    final record = await findRecordForSession(username, sessionId);
-    return record != null && record.hasValidCheckOut;
+  /// Tìm lần chấm công gần nhất hôm nay (để chặn quét lặp ngoài ý muốn).
+  Future<AttendanceRecord?> findLatestRecordToday(
+    String username,
+    DateTime now,
+  ) async {
+    final records = await getAttendanceRecords(username: username);
+    for (final r in records) {
+      if (_isSameDay(r.timestamp, now)) {
+        return r;
+      }
+    }
+    return null;
   }
 
   // ==================== KHÓA KỲ CÔNG, ĐƠN CHỈNH SỬA & CẤU HÌNH LƯƠNG ====================
@@ -514,7 +498,6 @@ class AuthStorageService {
   Future<bool> isPeriodLocked(String periodKey) async {
     final locked = await getLockedPeriods();
     if (locked.contains(periodKey)) return true;
-    // Nếu khóa theo tháng (yyyy-MM), mọi ngày trong tháng đó cũng bị khóa
     if (periodKey.length >= 7 && locked.contains(periodKey.substring(0, 7))) {
       return true;
     }

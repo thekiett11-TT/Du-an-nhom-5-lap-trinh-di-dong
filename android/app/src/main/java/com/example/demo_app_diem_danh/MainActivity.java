@@ -6,6 +6,8 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.location.Address;
+import android.location.Geocoder;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -22,6 +24,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.provider.Settings;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
@@ -38,6 +41,7 @@ import java.net.NetworkInterface;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -68,6 +72,9 @@ public class MainActivity extends FlutterActivity {
         new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), CHANNEL)
                 .setMethodCallHandler((call, result) -> {
                     switch (call.method) {
+                        case "getDeviceInfo":
+                            result.success(getDeviceInfo());
+                            break;
                         case "getNetworkInfo":
                             result.success(getNetworkInfo());
                             break;
@@ -95,6 +102,35 @@ public class MainActivity extends FlutterActivity {
                             break;
                     }
                 });
+    }
+
+    private Map<String, Object> getDeviceInfo() {
+        Map<String, Object> map = new HashMap<>();
+        String androidId = "";
+        try {
+            androidId = Settings.Secure.getString(
+                    getContentResolver(),
+                    Settings.Secure.ANDROID_ID
+            );
+        } catch (Exception ignored) {
+        }
+        if (androidId == null) {
+            androidId = "";
+        }
+        String manufacturer = Build.MANUFACTURER != null ? Build.MANUFACTURER.trim() : "";
+        String model = Build.MODEL != null ? Build.MODEL.trim() : "";
+        String deviceName;
+        if (!manufacturer.isEmpty() && !model.toLowerCase(Locale.ROOT).startsWith(manufacturer.toLowerCase(Locale.ROOT))) {
+            deviceName = (manufacturer + " " + model).trim();
+        } else {
+            deviceName = model;
+        }
+        if (deviceName.isEmpty()) {
+            deviceName = "Android Device";
+        }
+        map.put("deviceId", androidId);
+        map.put("deviceName", deviceName);
+        return map;
     }
 
     private void setMulticastLock(boolean enable) {
@@ -278,7 +314,7 @@ public class MainActivity extends FlutterActivity {
         if (bestLastKnown != null) {
             long ageMs = System.currentTimeMillis() - bestLastKnown.getTime();
             if (ageMs >= 0 && ageMs < 15_000 && bestLastKnown.getAccuracy() <= 35f) {
-                result.success(locationToMap(bestLastKnown));
+                replyWithLocation(bestLastKnown, result);
                 return;
             }
         }
@@ -294,7 +330,7 @@ public class MainActivity extends FlutterActivity {
                     cancellationSignal.cancel();
                     Location fallback = getBestLastKnownLocation(lm);
                     if (fallback != null) {
-                        result.success(locationToMap(fallback));
+                        replyWithLocation(fallback, result);
                     } else {
                         result.error("LOCATION_TIMEOUT", "Không lấy được tọa độ GPS kịp thời. Hãy di chuyển ra nơi thoáng hơn và thử lại.", null);
                     }
@@ -308,7 +344,7 @@ public class MainActivity extends FlutterActivity {
                     if (replied.compareAndSet(false, true)) {
                         Location chosen = location != null ? location : getBestLastKnownLocation(lm);
                         if (chosen != null) {
-                            result.success(locationToMap(chosen));
+                            replyWithLocation(chosen, result);
                         } else {
                             result.error("LOCATION_TIMEOUT", "Không lấy được vị trí GPS hiện tại.", null);
                         }
@@ -332,7 +368,7 @@ public class MainActivity extends FlutterActivity {
                     }
                     Location fallback = getBestLastKnownLocation(lm);
                     if (fallback != null) {
-                        result.success(locationToMap(fallback));
+                        replyWithLocation(fallback, result);
                     } else {
                         result.error("LOCATION_TIMEOUT", "Không lấy được tọa độ GPS kịp thời.", null);
                     }
@@ -349,7 +385,7 @@ public class MainActivity extends FlutterActivity {
                     } catch (Exception ignored) {
                     }
                     if (replied.compareAndSet(false, true)) {
-                        result.success(locationToMap(location));
+                        replyWithLocation(location, result);
                     }
                 }
 
@@ -370,6 +406,47 @@ public class MainActivity extends FlutterActivity {
                 }
             }
         }
+    }
+
+    private void replyWithLocation(@NonNull Location loc, @NonNull MethodChannel.Result result) {
+        Map<String, Object> baseMap = locationToMap(loc);
+        if (!Geocoder.isPresent()) {
+            result.success(baseMap);
+            return;
+        }
+        Handler mainHandler = new Handler(Looper.getMainLooper());
+        AtomicBoolean done = new AtomicBoolean(false);
+        Runnable fallbackTask = () -> {
+            if (done.compareAndSet(false, true)) {
+                result.success(baseMap);
+            }
+        };
+        mainHandler.postDelayed(fallbackTask, 2500);
+
+        new Thread(() -> {
+            String addr = "";
+            try {
+                Geocoder geocoder = new Geocoder(getApplicationContext(), new Locale("vi", "VN"));
+                @SuppressWarnings("deprecation")
+                List<Address> addresses = geocoder.getFromLocation(loc.getLatitude(), loc.getLongitude(), 1);
+                if (addresses != null && !addresses.isEmpty()) {
+                    Address a = addresses.get(0);
+                    String line = a.getAddressLine(0);
+                    if (line != null && !line.trim().isEmpty()) {
+                        addr = line.trim();
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            final String resolved = addr;
+            mainHandler.removeCallbacks(fallbackTask);
+            mainHandler.post(() -> {
+                if (done.compareAndSet(false, true)) {
+                    baseMap.put("address", resolved);
+                    result.success(baseMap);
+                }
+            });
+        }).start();
     }
 
     private Location getBestLastKnownLocation(LocationManager lm) {
