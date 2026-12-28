@@ -21,6 +21,19 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePassword = true;
   bool _isLoading = false;
   String? _errorMessage;
+  List<UserAccount> _quickAccounts = AuthStorageService.defaultSeedAccounts;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAccounts();
+  }
+
+  Future<void> _loadAccounts() async {
+    final list = await _storage.getAllAccounts();
+    if (!mounted) return;
+    setState(() => _quickAccounts = list);
+  }
 
   @override
   void dispose() {
@@ -37,7 +50,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _errorMessage = null;
     });
 
-    final user = await _storage.login(
+    final result = await _storage.loginWithStatus(
       _usernameController.text,
       _passwordController.text,
     );
@@ -48,14 +61,15 @@ class _LoginScreenState extends State<LoginScreen> {
       _isLoading = false;
     });
 
-    if (user == null) {
+    if (result.user == null) {
       setState(() {
-        _errorMessage = 'Sai tên đăng nhập hoặc mật khẩu!';
+        _errorMessage =
+            result.errorMessage ?? 'Sai tên đăng nhập hoặc mật khẩu!';
       });
       return;
     }
 
-    widget.onLoginSuccess(user);
+    widget.onLoginSuccess(result.user!);
   }
 
   void _fillDemoAccount(UserAccount account) {
@@ -81,13 +95,13 @@ class _LoginScreenState extends State<LoginScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Icon(
-                    Icons.qr_code_scanner_rounded,
+                    Icons.face_retouching_natural_rounded,
                     size: 72,
                     color: colorScheme.primary,
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Điểm Danh QR & Face',
+                    'Máy Chấm Công Face ID',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                           fontWeight: FontWeight.bold,
@@ -95,13 +109,13 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Đăng nhập để điểm danh với Google ML Kit',
+                    'Chấm công nhận diện khuôn mặt 1:N, ghi nhận GPS & tính lương',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                         ),
                   ),
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 24),
                   Card(
                     elevation: 0,
                     color: colorScheme.surfaceContainerLow,
@@ -121,7 +135,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               textInputAction: TextInputAction.next,
                               decoration: const InputDecoration(
                                 labelText: 'Tên đăng nhập',
-                                hintText: 'Ví dụ: sv001',
+                                hintText: 'Ví dụ: admin hoặc ql001',
                                 prefixIcon: Icon(Icons.person_outline),
                                 border: OutlineInputBorder(),
                               ),
@@ -193,7 +207,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+                      color:
+                          colorScheme.primaryContainer.withValues(alpha: 0.45),
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
                         color: colorScheme.primary.withValues(alpha: 0.25),
@@ -225,9 +240,16 @@ class _LoginScreenState extends State<LoginScreen> {
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
-                          children: AuthStorageService.demoAccounts.map((acc) {
+                          children: _quickAccounts.map((acc) {
                             return ActionChip(
-                              avatar: const Icon(Icons.account_circle, size: 18),
+                              avatar: Icon(
+                                acc.isLocked
+                                    ? Icons.lock
+                                    : (acc.hasRegisteredFace
+                                        ? Icons.face
+                                        : Icons.account_circle),
+                                size: 18,
+                              ),
                               label: Text('${acc.username} / ${acc.password}'),
                               onPressed: () => _fillDemoAccount(acc),
                             );
@@ -235,12 +257,14 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          '• sv001: Nguyễn Văn An (Sinh viên)\n'
-                          '• sv002: Trần Thị Bình (Sinh viên)\n'
-                          '• admin: Lê Minh Tuấn (Giảng viên)',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
+                          _quickAccounts
+                              .map((acc) =>
+                                  '• ${acc.username}: ${acc.fullName} (${acc.role})${acc.hasRegisteredFace ? " [Đã có Face ID]" : ""}')
+                              .join('\n'),
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
                         ),
                       ],
                     ),

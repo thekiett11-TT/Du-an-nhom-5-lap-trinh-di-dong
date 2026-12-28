@@ -1,13 +1,12 @@
 import 'dart:io';
 
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../models/user_account.dart';
 import '../services/auth_storage_service.dart';
-import '../services/face_recognition_service.dart';
-import 'face_verify_screen.dart';
+import '../services/device_context_service.dart';
+import 'face_kiosk_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   final UserAccount user;
@@ -27,116 +26,72 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   final _storage = AuthStorageService();
-  final _picker = ImagePicker();
-  bool _isProcessing = false;
+  final _deviceService = DeviceContextService.instance;
+  final _currencyFmt = NumberFormat('#,###', 'vi_VN');
 
-  Future<void> _captureFaceWithCamera() async {
-    final result = await Navigator.of(context).push<FaceVerifyResult>(
-      MaterialPageRoute(
-        builder: (_) => const FaceVerifyScreen(
-          isRegistration: true,
-          title: 'Đăng ký ảnh khuôn mặt',
-        ),
-      ),
-    );
+  DeviceLocationInfo? _currentLocation;
+  bool _isLoadingLocation = false;
+  String? _locationError;
 
-    if (result == null || !mounted) return;
+  @override
+  void initState() {
+    super.initState();
+    _refreshLocation();
+  }
 
-    setState(() => _isProcessing = true);
+  Future<void> _refreshLocation() async {
+    if (_isLoadingLocation) return;
+    setState(() {
+      _isLoadingLocation = true;
+      _locationError = null;
+    });
     try {
-      final updated = await _storage.saveUserFacePhoto(
-        user: widget.user,
-        sourceFile: File(result.photoPath),
-        faceSignature: result.faceSignature,
-      );
+      final loc = await _deviceService.getCurrentLocation();
       if (!mounted) return;
-      widget.onUserUpdated(updated);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Đã lưu ảnh khuôn mặt thành công!'),
-          backgroundColor: Colors.green,
-        ),
-      );
+      setState(() => _currentLocation = loc);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _locationError = e.toString());
     } finally {
-      if (mounted) setState(() => _isProcessing = false);
+      if (mounted) setState(() => _isLoadingLocation = false);
     }
   }
 
-  Future<void> _pickFaceFromGallery() async {
-    final picked = await _picker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 85,
-    );
-    if (picked == null || !mounted) return;
-
-    setState(() => _isProcessing = true);
-    final detector = FaceDetector(
-      options: FaceDetectorOptions(
-        enableLandmarks: true,
-        enableClassification: true,
-        performanceMode: FaceDetectorMode.accurate,
+  Future<void> _registerOwnFace() async {
+    final res = await Navigator.of(context).push<FaceEnrollResult>(
+      MaterialPageRoute(
+        builder: (_) => FaceKioskScreen.enroll(targetUser: widget.user),
       ),
     );
+    if (res == null || !mounted) return;
 
-    try {
-      final inputImage = InputImage.fromFilePath(picked.path);
-      final faces = await detector.processImage(inputImage);
-
-      if (!mounted) return;
-
-      if (faces.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Không phát hiện khuôn mặt trong ảnh đã chọn!'),
-            backgroundColor: Colors.red,
-          ),
-        );
-        return;
-      }
-
-      if (faces.length > 1) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Ảnh có nhiều hơn 1 khuôn mặt, vui lòng chọn ảnh chân dung 1 người.'),
-            backgroundColor: Colors.orange,
-          ),
-        );
-        return;
-      }
-
-      final sig = await FaceRecognitionService.instance.extractEmbedding(
-        File(picked.path),
-        faces.first,
-      );
-      final updated = await _storage.saveUserFacePhoto(
-        user: widget.user,
-        sourceFile: File(picked.path),
-        faceSignature: sig,
-      );
-
-      if (!mounted) return;
-      widget.onUserUpdated(updated);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Đã lưu ảnh khuôn mặt từ thư viện!'),
-          backgroundColor: Colors.green,
+    final updated = await _storage.updateUserFaceTemplates(
+      username: widget.user.username,
+      embeddings: res.embeddings,
+      faceImagePath: res.primaryPhotoPath,
+    );
+    if (updated == null || !mounted) return;
+    widget.onUserUpdated(updated);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: Colors.green.shade700,
+        content: Text(
+          'Đã lưu ${res.embeddings.length} góc khuôn mặt cho ${updated.fullName}!',
         ),
-      );
-    } finally {
-      await detector.close();
-      if (mounted) setState(() => _isProcessing = false);
-    }
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final hasFace = widget.user.faceImagePath != null &&
+    final hasPhoto = widget.user.faceImagePath != null &&
+        widget.user.faceImagePath!.isNotEmpty &&
         File(widget.user.faceImagePath!).existsSync();
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Hồ sơ & Ảnh người dùng'),
+        title: const Text('Hồ sơ & Khuôn mặt'),
         actions: [
           IconButton(
             tooltip: 'Đăng xuất',
@@ -149,36 +104,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
         padding: const EdgeInsets.all(20),
         children: [
           Center(
-            child: Stack(
-              alignment: Alignment.bottomRight,
-              children: [
-                CircleAvatar(
-                  radius: 68,
-                  backgroundColor: colorScheme.primaryContainer,
-                  backgroundImage: hasFace
-                      ? FileImage(File(widget.user.faceImagePath!))
-                      : null,
-                  child: hasFace
-                      ? null
-                      : Icon(
-                          Icons.person,
-                          size: 68,
-                          color: colorScheme.onPrimaryContainer,
-                        ),
-                ),
-                CircleAvatar(
-                  radius: 20,
-                  backgroundColor: hasFace ? Colors.green : Colors.orange,
-                  child: Icon(
-                    hasFace ? Icons.verified : Icons.camera_alt,
-                    color: Colors.white,
-                    size: 20,
-                  ),
-                ),
-              ],
+            child: CircleAvatar(
+              radius: 56,
+              backgroundColor: colorScheme.primaryContainer,
+              backgroundImage:
+                  hasPhoto ? FileImage(File(widget.user.faceImagePath!)) : null,
+              child: !hasPhoto
+                  ? Icon(
+                      widget.user.isAdmin
+                          ? Icons.admin_panel_settings
+                          : (widget.user.isManager
+                              ? Icons.supervisor_account
+                              : Icons.person),
+                      size: 52,
+                      color: colorScheme.onPrimaryContainer,
+                    )
+                  : null,
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           Text(
             widget.user.fullName,
             textAlign: TextAlign.center,
@@ -194,65 +138,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   color: colorScheme.onSurfaceVariant,
                 ),
           ),
-          const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: hasFace
-                  ? Colors.green.withValues(alpha: 0.1)
-                  : Colors.orange.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: hasFace ? Colors.green : Colors.orange,
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  hasFace ? Icons.check_circle : Icons.warning_amber_rounded,
-                  color: hasFace ? Colors.green : Colors.orange,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    hasFace
-                        ? 'Ảnh khuôn mặt đã được lưu trong máy để đối chiếu khi điểm danh.'
-                        : 'Bạn chưa lưu ảnh khuôn mặt. Hãy chụp hoặc chọn ảnh khuôn mặt bên dưới.',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
           FilledButton.icon(
-            onPressed: _isProcessing ? null : _captureFaceWithCamera,
-            icon: _isProcessing
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.face_retouching_natural),
+            onPressed: _registerOwnFace,
+            icon: const Icon(Icons.face_retouching_natural_rounded),
             label: Text(
-              hasFace
-                  ? 'Chụp lại ảnh khuôn mặt (ML Kit)'
-                  : 'Chụp ảnh khuôn mặt (ML Kit)',
+              widget.user.hasRegisteredFace
+                  ? 'Cập nhật lại khuôn mặt (${widget.user.registeredFaceCount} góc)'
+                  : 'Đăng ký khuôn mặt (3 góc)',
             ),
             style: FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
           ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: _isProcessing ? null : _pickFaceFromGallery,
-            icon: const Icon(Icons.photo_library_outlined),
-            label: const Text('Chọn ảnh khuôn mặt từ thư viện'),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-            ),
-          ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           Card(
             elevation: 0,
             color: colorScheme.surfaceContainerLow,
@@ -270,19 +169,47 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.numbers),
-                  title: const Text('Mã nhân sự'),
+                  title: const Text('MSNV / MSSV'),
                   subtitle: Text(widget.user.studentCode),
                 ),
                 const Divider(height: 1),
                 ListTile(
-                  leading: const Icon(Icons.folder_outlined),
-                  title: const Text('Nơi lưu ảnh khuôn mặt'),
+                  leading: const Icon(Icons.payments_outlined),
+                  title: const Text('Cấp bậc & Đơn giá lương'),
                   subtitle: Text(
-                    hasFace
-                        ? widget.user.faceImagePath!
-                        : 'Chưa có tệp ảnh được lưu',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                    '${widget.user.role} • ${_currencyFmt.format(widget.user.hourlyRate.round())} đ/giờ',
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: Icon(
+                    Icons.face_outlined,
+                    color: widget.user.hasRegisteredFace
+                        ? Colors.green.shade700
+                        : Colors.orange.shade700,
+                  ),
+                  title: const Text('Dữ liệu khuôn mặt (MobileFaceNet)'),
+                  subtitle: Text(
+                    widget.user.hasRegisteredFace
+                        ? 'Đã đăng ký ${widget.user.registeredFaceCount} mẫu khuôn mặt'
+                        : 'Chưa đăng ký khuôn mặt',
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.location_on_outlined),
+                  title: const Text('Vị trí GPS hiện tại'),
+                  subtitle: Text(
+                    _isLoadingLocation
+                        ? 'Đang lấy vị trí GPS...'
+                        : (_currentLocation?.displayLabel ??
+                            _locationError ??
+                            'Chưa lấy được vị trí GPS'),
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Làm mới GPS',
+                    icon: const Icon(Icons.refresh),
+                    onPressed: _isLoadingLocation ? null : _refreshLocation,
                   ),
                 ),
               ],

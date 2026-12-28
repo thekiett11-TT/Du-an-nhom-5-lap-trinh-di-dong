@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
@@ -27,12 +25,13 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
     _reload();
   }
 
+  bool get _canViewAll =>
+      widget.currentUser.isAdmin || widget.currentUser.isManager;
+
   void _reload() {
     setState(() {
       _recordsFuture = _storage.getAttendanceRecords(
-        username: widget.currentUser.username == 'admin'
-            ? null
-            : widget.currentUser.username,
+        username: _canViewAll ? null : widget.currentUser.username,
       );
     });
   }
@@ -44,7 +43,7 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.currentUser.username == 'admin'
+          _canViewAll
               ? 'Lịch sử điểm danh (Tất cả)'
               : 'Lịch sử điểm danh',
         ),
@@ -87,7 +86,6 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
             separatorBuilder: (_, _) => const SizedBox(height: 10),
             itemBuilder: (context, index) {
               final r = records[index];
-              final hasPhoto = File(r.checkInPhotoPath).existsSync();
 
               return Card(
                 elevation: 0,
@@ -99,21 +97,19 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                 ),
                 child: ListTile(
                   contentPadding: const EdgeInsets.all(12),
-                  leading: ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: hasPhoto
-                        ? Image.file(
-                            File(r.checkInPhotoPath),
-                            width: 56,
-                            height: 56,
-                            fit: BoxFit.cover,
-                          )
-                        : Container(
-                            width: 56,
-                            height: 56,
-                            color: Colors.green.withValues(alpha: 0.15),
-                            child: const Icon(Icons.person, color: Colors.green),
-                          ),
+                  leading: Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: Colors.green.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      r.hasValidCheckOut
+                          ? Icons.verified_rounded
+                          : Icons.login_rounded,
+                      color: Colors.green,
+                    ),
                   ),
                   title: Text(
                     r.sessionTitle,
@@ -125,15 +121,38 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                       const SizedBox(height: 4),
                       Text('${r.fullName} (${r.studentCode})'),
                       Text(
-                        timeFormat.format(r.timestamp),
+                        r.checkOutTime != null
+                            ? '${timeFormat.format(r.timestamp)} -> ${DateFormat('HH:mm').format(r.checkOutTime!)} (${r.workedHours.toStringAsFixed(2)}h)'
+                            : 'Vào: ${timeFormat.format(r.timestamp)} • Chưa ra ca',
                         style: const TextStyle(fontSize: 12),
+                      ),
+                      if (r.checkInLocationLabel != null)
+                        Text(
+                          'GPS vào: ${r.checkInLocationLabel}',
+                          style: const TextStyle(fontSize: 11),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      if (r.checkOutLocationLabel != null)
+                        Text(
+                          'GPS ra: ${r.checkOutLocationLabel}',
+                          style: const TextStyle(fontSize: 11),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      Text(
+                        'Xác thực: ${r.methodDisplayLabel}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
                       ),
                     ],
                   ),
-                  trailing: const Chip(
-                    label: Text('Thành công'),
-                    backgroundColor: Color(0xFFE8F5E9),
-                    labelStyle: TextStyle(
+                  trailing: Chip(
+                    label: Text(r.hasValidCheckOut ? 'Đủ công' : 'Đã vào'),
+                    backgroundColor: const Color(0xFFE8F5E9),
+                    labelStyle: const TextStyle(
                       color: Colors.green,
                       fontWeight: FontWeight.w600,
                       fontSize: 12,

@@ -5,19 +5,39 @@ import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:image/image.dart' as img;
 import 'package:tflite_flutter/tflite_flutter.dart';
 
+import '../models/user_account.dart';
+
+class FaceMatchResult {
+  final UserAccount? matchedUser;
+  final double bestSimilarity;
+  final double secondBestSimilarity;
+  final bool isAmbiguous;
+
+  const FaceMatchResult({
+    required this.matchedUser,
+    required this.bestSimilarity,
+    required this.secondBestSimilarity,
+    this.isAmbiguous = false,
+  });
+
+  bool get isMatched => matchedUser != null;
+}
+
 class FaceRecognitionService {
   FaceRecognitionService._();
   static final FaceRecognitionService instance = FaceRecognitionService._();
 
   static const int inputSize = 112;
   static const int embeddingSize = 192;
-  static const double defaultThreshold = 0.72;
+  static const double defaultThreshold = 0.68;
+  static const double defaultMinMargin = 0.05;
 
   Interpreter? _interpreter;
 
   Future<void> _ensureModelLoaded() async {
     if (_interpreter != null) return;
-    _interpreter = await Interpreter.fromAsset('assets/models/mobilefacenet.tflite');
+    _interpreter =
+        await Interpreter.fromAsset('assets/models/mobilefacenet.tflite');
   }
 
   /// Trích xuất vector 192 chiều từ ảnh và bounding box khuôn mặt bằng MobileFaceNet TFLite.
@@ -41,8 +61,10 @@ class FaceRecognitionService {
     final cropW = math.max(1, right - left);
     final cropH = math.max(1, bottom - top);
 
-    final cropped = img.copyCrop(oriented, x: left, y: top, width: cropW, height: cropH);
-    final resized = img.copyResize(cropped, width: inputSize, height: inputSize);
+    final cropped =
+        img.copyCrop(oriented, x: left, y: top, width: cropW, height: cropH);
+    final resized =
+        img.copyResize(cropped, width: inputSize, height: inputSize);
 
     final input = List.generate(
       1,
@@ -82,16 +104,74 @@ class FaceRecognitionService {
     return dot / (math.sqrt(normA) * math.sqrt(normB));
   }
 
-  bool isSamePerson(
-    List<double>? saved,
-    List<double>? current, {
+  /// Đối chiếu khuôn mặt 1:N với toàn bộ danh sách nhân viên đã đăng ký trong CSDL.
+  FaceMatchResult findBestMatch(
+    List<double> probe,
+    List<UserAccount> candidates, {
     double threshold = defaultThreshold,
+    double minMargin = defaultMinMargin,
   }) {
-    if (saved == null || current == null) return false;
-    if (saved.length != embeddingSize || current.length != embeddingSize) {
-      return false;
+    if (probe.length != embeddingSize) {
+      return const FaceMatchResult(
+        matchedUser: null,
+        bestSimilarity: 0.0,
+        secondBestSimilarity: 0.0,
+      );
     }
-    return cosineSimilarity(saved, current) >= threshold;
+
+    UserAccount? bestUser;
+    double bestScore = -1.0;
+    double secondBestScore = -1.0;
+
+    for (final user in candidates) {
+      if (user.isDeleted || user.isLocked || user.faceEmbeddings.isEmpty) {
+        continue;
+      }
+
+      double userBest = -1.0;
+      for (final template in user.faceEmbeddings) {
+        if (template.length != embeddingSize) continue;
+        final score = cosineSimilarity(probe, template);
+        if (score > userBest) {
+          userBest = score;
+        }
+      }
+
+      if (userBest > bestScore) {
+        secondBestScore = bestScore;
+        bestScore = userBest;
+        bestUser = user;
+      } else if (userBest > secondBestScore) {
+        secondBestScore = userBest;
+      }
+    }
+
+    final normalizedBest = bestScore < 0 ? 0.0 : bestScore;
+    final normalizedSecond = secondBestScore < 0 ? 0.0 : secondBestScore;
+
+    if (bestUser == null || normalizedBest < threshold) {
+      return FaceMatchResult(
+        matchedUser: null,
+        bestSimilarity: normalizedBest,
+        secondBestSimilarity: normalizedSecond,
+      );
+    }
+
+    // Nếu có >= 2 nhân viên và độ chênh giữa người cao nhất với người thứ 2 quá sát -> tránh nhận nhầm
+    if (secondBestScore > 0 && (normalizedBest - normalizedSecond) < minMargin) {
+      return FaceMatchResult(
+        matchedUser: null,
+        bestSimilarity: normalizedBest,
+        secondBestSimilarity: normalizedSecond,
+        isAmbiguous: true,
+      );
+    }
+
+    return FaceMatchResult(
+      matchedUser: bestUser,
+      bestSimilarity: normalizedBest,
+      secondBestSimilarity: normalizedSecond,
+    );
   }
 
   List<double> _l2Normalize(List<double> vector) {
