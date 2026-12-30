@@ -21,6 +21,8 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePassword = true;
   bool _isLoading = false;
   String? _errorMessage;
+  String _serverUrl = AuthStorageService.defaultBaseUrl;
+  bool? _serverOnline;
   List<UserAccount> _quickAccounts = AuthStorageService.defaultSeedAccounts;
 
   @override
@@ -30,9 +32,75 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _loadAccounts() async {
-    final list = await _storage.getAllAccounts();
+    final url = await _storage.getBaseUrl();
+    final online = await _storage.checkServerConnection();
+    final list = online ? await _storage.getAllAccounts() : <UserAccount>[];
     if (!mounted) return;
-    setState(() => _quickAccounts = list);
+    setState(() {
+      _serverUrl = url;
+      _serverOnline = online;
+      _quickAccounts = list.isNotEmpty
+          ? list
+          : AuthStorageService.defaultSeedAccounts;
+    });
+  }
+
+  Future<void> _showServerConfigDialog() async {
+    final controller = TextEditingController(text: _serverUrl);
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cấu hình Backend API'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: controller,
+              decoration: const InputDecoration(
+                labelText: 'Base URL',
+                hintText: 'http://10.0.2.2:5000',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                ActionChip(
+                  label: const Text('Emulator (10.0.2.2)'),
+                  onPressed: () => controller.text = 'http://10.0.2.2:5000',
+                ),
+                ActionChip(
+                  label: const Text('LAN (192.168.10.114)'),
+                  onPressed: () =>
+                      controller.text = 'http://192.168.10.114:5000',
+                ),
+                ActionChip(
+                  label: const Text('Windows (127.0.0.1)'),
+                  onPressed: () => controller.text = 'http://127.0.0.1:5000',
+                ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text),
+            child: const Text('Lưu & kiểm tra'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (saved == null) return;
+    await _storage.setBaseUrl(saved);
+    await _loadAccounts();
   }
 
   @override
@@ -115,7 +183,34 @@ class _LoginScreenState extends State<LoginScreen> {
                           color: colorScheme.onSurfaceVariant,
                         ),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 12),
+                  Center(
+                    child: ActionChip(
+                      avatar: Icon(
+                        _serverOnline == true
+                            ? Icons.cloud_done_outlined
+                            : (_serverOnline == false
+                                ? Icons.cloud_off_outlined
+                                : Icons.sync),
+                        size: 18,
+                        color: _serverOnline == true
+                            ? Colors.green
+                            : (_serverOnline == false
+                                ? colorScheme.error
+                                : colorScheme.primary),
+                      ),
+                      label: Text(
+                        _serverOnline == true
+                            ? 'Backend: $_serverUrl'
+                            : (_serverOnline == false
+                                ? 'Chưa nối Backend: $_serverUrl (chạm để đổi)'
+                                : 'Đang kiểm tra Backend...'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      onPressed: _showServerConfigDialog,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
                   Card(
                     elevation: 0,
                     color: colorScheme.surfaceContainerLow,

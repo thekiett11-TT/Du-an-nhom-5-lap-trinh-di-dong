@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -22,13 +23,19 @@ class ActionResult {
   const ActionResult({required this.success, required this.message});
 }
 
+class _ApiResponse {
+  final int statusCode;
+  final String body;
+
+  const _ApiResponse(this.statusCode, this.body);
+}
+
 class AuthStorageService {
   static const String _keyLoggedInUser = 'logged_in_username';
-  static const String _keyAccountsList = 'accounts_directory_v1';
-  static const String _keyAttendanceList = 'attendance_records';
-  static const String _keyLockedPeriods = 'locked_timesheet_periods_v1';
-  static const String _keyEditRequests = 'attendance_edit_requests_v1';
-  static const String _keyPayrollConfig = 'payroll_config_v1';
+  static const String _keyServerBaseUrl = 'api_server_base_url_v1';
+
+  static String get defaultBaseUrl =>
+      Platform.isAndroid ? 'http://10.0.2.2:5000' : 'http://127.0.0.1:5000';
 
   static const List<UserAccount> defaultSeedAccounts = [
     UserAccount(
@@ -67,88 +74,152 @@ class AuthStorageService {
 
   static List<UserAccount> get demoAccounts => defaultSeedAccounts;
 
-  Future<List<UserAccount>> getAllAccounts({bool includeDeleted = false}) async {
+  Future<String> getBaseUrl() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_keyAccountsList);
-
-    List<UserAccount> accounts;
-    if (raw == null) {
-      accounts = List<UserAccount>.from(defaultSeedAccounts);
-      await prefs.setString(
-        _keyAccountsList,
-        jsonEncode(accounts.map((e) => e.toJson()).toList()),
-      );
-    } else {
-      try {
-        final decoded = jsonDecode(raw) as List<dynamic>;
-        accounts = decoded
-            .map((e) => UserAccount.fromJson(Map<String, dynamic>.from(e as Map)))
-            .toList();
-      } catch (_) {
-        accounts = List<UserAccount>.from(defaultSeedAccounts);
-      }
-
-      var changed = false;
-      for (final seed in defaultSeedAccounts) {
-        final exists = accounts.any(
-          (a) => a.username.toLowerCase() == seed.username.toLowerCase(),
-        );
-        if (!exists) {
-          accounts.add(seed);
-          changed = true;
-        }
-      }
-      if (changed) {
-        await prefs.setString(
-          _keyAccountsList,
-          jsonEncode(accounts.map((e) => e.toJson()).toList()),
-        );
-      }
+    final saved = prefs.getString(_keyServerBaseUrl)?.trim();
+    if (saved != null && saved.isNotEmpty) {
+      return saved.endsWith('/') ? saved.substring(0, saved.length - 1) : saved;
     }
-
-    if (includeDeleted) return accounts;
-    return accounts.where((a) => !a.isDeleted).toList();
+    return defaultBaseUrl;
   }
 
-  Future<void> _saveAccounts(List<UserAccount> accounts) async {
+  Future<void> setBaseUrl(String url) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _keyAccountsList,
-      jsonEncode(accounts.map((e) => e.toJson()).toList()),
+    var cleaned = url.trim();
+    if (cleaned.isEmpty) {
+      await prefs.remove(_keyServerBaseUrl);
+      return;
+    }
+    if (!cleaned.startsWith('http://') && !cleaned.startsWith('https://')) {
+      cleaned = 'http://$cleaned';
+    }
+    while (cleaned.endsWith('/')) {
+      cleaned = cleaned.substring(0, cleaned.length - 1);
+    }
+    await prefs.setString(_keyServerBaseUrl, cleaned);
+  }
+
+  Future<bool> checkServerConnection() async {
+    try {
+      final res = await _request('GET', '/api/payroll/config');
+      return res.statusCode >= 200 && res.statusCode < 300;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<_ApiResponse> _request(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+  }) async {
+    final baseUrl = await getBaseUrl();
+    final baseUri = Uri.parse('$baseUrl$path');
+    final uri = (query != null && query.isNotEmpty)
+        ? baseUri.replace(queryParameters: query)
+        : baseUri;
+
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 6);
+    try {
+      final req = await client
+          .openUrl(method, uri)
+          .timeout(const Duration(seconds: 10));
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.add(utf8.encode(jsonEncode(body)));
+      }
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      final respBody = await utf8.decoder
+          .bind(resp)
+          .join()
+          .timeout(const Duration(seconds: 10));
+      return _ApiResponse(resp.statusCode, respBody);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  ActionResult _parseActionResult(
+    _ApiResponse res, {
+    String fallbackSuccess = 'Thao tác thành công.',
+    String fallbackError = 'Thao tác thất bại.',
+  }) {
+    if (res.body.isNotEmpty) {
+      try {
+        final map = jsonDecode(res.body);
+        if (map is Map<String, dynamic> && map.containsKey('success')) {
+          return ActionResult(
+            success: map['success'] == true,
+            message: (map['message'] as String?) ??
+                (map['success'] == true ? fallbackSuccess : fallbackError),
+          );
+        }
+      } catch (_) {}
+    }
+    final ok = res.statusCode >= 200 && res.statusCode < 300;
+    return ActionResult(
+      success: ok,
+      message: ok ? fallbackSuccess : '$fallbackError (HTTP ${res.statusCode})',
     );
+  }
+
+  Future<String> _connectionErrorMessage() async {
+    final baseUrl = await getBaseUrl();
+    return 'Không kết nối được Backend ($baseUrl). Hãy bật Visual Studio (F5) hoặc kiểm tra IP LAN.';
+  }
+
+  // ==================== ĐĂNG NHẬP & PHIÊN ====================
+
+  Future<List<UserAccount>> getAllAccounts({bool includeDeleted = false}) async {
+    try {
+      final res = await _request(
+        'GET',
+        '/api/users',
+        query: {'includeDeleted': includeDeleted.toString()},
+      );
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body) as List<dynamic>;
+        return decoded
+            .map((e) => UserAccount.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
   }
 
   Future<LoginResult> loginWithStatus(String username, String password) async {
-    final normalized = username.trim().toLowerCase();
-    final all = await getAllAccounts(includeDeleted: true);
-    final match = all.where(
-      (u) => u.username.toLowerCase() == normalized && u.password == password,
-    );
-    if (match.isEmpty) {
-      return const LoginResult(
-        errorMessage: 'Sai tên đăng nhập hoặc mật khẩu!',
+    try {
+      final res = await _request(
+        'POST',
+        '/api/auth/login',
+        body: {
+          'username': username.trim(),
+          'password': password,
+        },
       );
-    }
-
-    final acc = match.first;
-    if (acc.isDeleted) {
-      return const LoginResult(
-        errorMessage: 'Tài khoản này đã bị Admin xóa khỏi hệ thống.',
-      );
-    }
-    if (acc.isLocked) {
-      final reasonText =
-          (acc.lockReason != null && acc.lockReason!.trim().isNotEmpty)
-              ? ' Lý do: ${acc.lockReason}'
-              : '';
+      if (res.statusCode == 200 && res.body.isNotEmpty) {
+        final map = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
+        final rawUser = map['user'];
+        final errorMsg = map['errorMessage'] as String?;
+        if (rawUser is Map) {
+          final user = UserAccount.fromJson(Map<String, dynamic>.from(rawUser));
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_keyLoggedInUser, user.username);
+          return LoginResult(user: user);
+        }
+        return LoginResult(
+          errorMessage: errorMsg ?? 'Sai tên đăng nhập hoặc mật khẩu!',
+        );
+      }
       return LoginResult(
-        errorMessage: 'Tài khoản đang bị khóa!$reasonText',
+        errorMessage: 'Lỗi máy chủ Backend (HTTP ${res.statusCode}).',
       );
+    } catch (_) {
+      return LoginResult(errorMessage: await _connectionErrorMessage());
     }
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyLoggedInUser, acc.username);
-    return LoginResult(user: acc);
   }
 
   Future<UserAccount?> login(String username, String password) async {
@@ -167,19 +238,25 @@ class AuthStorageService {
     if (username == null) return null;
     final profile = await getUserProfile(username);
     if (profile == null || profile.isLocked || profile.isDeleted) {
-      await prefs.remove(_keyLoggedInUser);
+      if (profile != null) {
+        await prefs.remove(_keyLoggedInUser);
+      }
       return null;
     }
     return profile;
   }
 
   Future<UserAccount?> getUserProfile(String username) async {
-    final all = await getAllAccounts(includeDeleted: true);
-    final baseMatch = all.where(
-      (u) => u.username.toLowerCase() == username.toLowerCase(),
-    );
-    if (baseMatch.isEmpty) return null;
-    return baseMatch.first;
+    try {
+      final encoded = Uri.encodeComponent(username.trim());
+      final res = await _request('GET', '/api/users/$encoded');
+      if (res.statusCode == 200 && res.body.isNotEmpty) {
+        return UserAccount.fromJson(
+          Map<String, dynamic>.from(jsonDecode(res.body) as Map),
+        );
+      }
+    } catch (_) {}
+    return null;
   }
 
   // ==================== FACE ID (CSDL KHUÔN MẶT) ====================
@@ -202,120 +279,101 @@ class AuthStorageService {
     required List<List<double>> embeddings,
     String? faceImagePath,
   }) async {
-    final all = await getAllAccounts(includeDeleted: true);
-    final idx = all.indexWhere(
-      (a) => a.username.toLowerCase() == username.toLowerCase(),
-    );
-    if (idx == -1) return null;
-
-    String? persistedPhoto = all[idx].faceImagePath;
+    String? persistedPhoto;
     if (faceImagePath != null && faceImagePath.isNotEmpty) {
       persistedPhoto = await saveFacePhoto('face_$username', faceImagePath);
     }
 
-    final updated = all[idx].copyWith(
-      faceImagePath: persistedPhoto,
-      faceEmbeddings: embeddings,
-    );
-    all[idx] = updated;
-    await _saveAccounts(all);
-    return updated;
+    try {
+      final encoded = Uri.encodeComponent(username.trim());
+      final res = await _request(
+        'PUT',
+        '/api/users/$encoded/face',
+        body: {
+          'faceEmbeddings': embeddings,
+          'faceImagePath': persistedPhoto,
+        },
+      );
+      if (res.statusCode == 200 && res.body.isNotEmpty) {
+        return UserAccount.fromJson(
+          Map<String, dynamic>.from(jsonDecode(res.body) as Map),
+        );
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<ActionResult> clearUserFaceTemplates(String username) async {
-    final all = await getAllAccounts(includeDeleted: true);
-    final idx = all.indexWhere(
-      (a) => a.username.toLowerCase() == username.toLowerCase(),
-    );
-    if (idx == -1) {
-      return const ActionResult(
+    try {
+      final encoded = Uri.encodeComponent(username.trim());
+      final res = await _request('DELETE', '/api/users/$encoded/face');
+      return _parseActionResult(
+        res,
+        fallbackSuccess: 'Đã xóa dữ liệu khuôn mặt.',
+        fallbackError: 'Không thể xóa dữ liệu khuôn mặt.',
+      );
+    } catch (_) {
+      return ActionResult(
         success: false,
-        message: 'Không tìm thấy tài khoản.',
+        message: await _connectionErrorMessage(),
       );
     }
-    all[idx] = all[idx].copyWith(clearFaceData: true);
-    await _saveAccounts(all);
-    return ActionResult(
-      success: true,
-      message: 'Đã xóa dữ liệu khuôn mặt của ${all[idx].fullName}.',
-    );
   }
 
   Future<List<UserAccount>> getEnrolledFaceAccounts() async {
-    final all = await getAllAccounts();
-    return all.where((a) => !a.isLocked && a.hasRegisteredFace).toList();
+    try {
+      final res = await _request('GET', '/api/users/enrolled');
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body) as List<dynamic>;
+        return decoded
+            .map((e) => UserAccount.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
   }
 
   // ==================== QUẢN LÝ TÀI KHOẢN ====================
 
   Future<ActionResult> addAccount(UserAccount newAccount) async {
-    final all = await getAllAccounts(includeDeleted: true);
-    final uname = newAccount.username.trim().toLowerCase();
-    final code = newAccount.studentCode.trim().toLowerCase();
-
-    if (uname.isEmpty ||
-        newAccount.password.isEmpty ||
-        newAccount.fullName.trim().isEmpty) {
-      return const ActionResult(
+    try {
+      final res = await _request(
+        'POST',
+        '/api/users',
+        body: newAccount.toJson(),
+      );
+      return _parseActionResult(
+        res,
+        fallbackSuccess: 'Đã thêm tài khoản mới thành công.',
+        fallbackError: 'Không thể thêm tài khoản.',
+      );
+    } catch (_) {
+      return ActionResult(
         success: false,
-        message: 'Vui lòng điền đầy đủ tài khoản, mật khẩu và họ tên.',
+        message: await _connectionErrorMessage(),
       );
     }
-
-    if (all.any((a) => !a.isDeleted && a.username.toLowerCase() == uname)) {
-      return const ActionResult(
-        success: false,
-        message: 'Tên đăng nhập đã tồn tại.',
-      );
-    }
-    if (code.isNotEmpty &&
-        all.any((a) => !a.isDeleted && a.studentCode.toLowerCase() == code)) {
-      return const ActionResult(
-        success: false,
-        message: 'Mã nhân sự / SV đã tồn tại.',
-      );
-    }
-
-    all.add(newAccount);
-    await _saveAccounts(all);
-    return const ActionResult(
-      success: true,
-      message: 'Đã thêm tài khoản mới thành công.',
-    );
   }
 
   Future<ActionResult> updateAccount(UserAccount updated) async {
-    final all = await getAllAccounts(includeDeleted: true);
-    final idx = all.indexWhere(
-      (a) => a.username.toLowerCase() == updated.username.toLowerCase(),
-    );
-    if (idx == -1) {
-      return const ActionResult(
+    try {
+      final encoded = Uri.encodeComponent(updated.username.trim());
+      final res = await _request(
+        'PUT',
+        '/api/users/$encoded',
+        body: updated.toJson(),
+      );
+      return _parseActionResult(
+        res,
+        fallbackSuccess: 'Đã cập nhật thông tin tài khoản.',
+        fallbackError: 'Không thể cập nhật tài khoản.',
+      );
+    } catch (_) {
+      return ActionResult(
         success: false,
-        message: 'Không tìm thấy tài khoản cần cập nhật.',
+        message: await _connectionErrorMessage(),
       );
     }
-
-    final codeLower = updated.studentCode.trim().toLowerCase();
-    final duplicateCode = all.any(
-      (a) =>
-          !a.isDeleted &&
-          a.username.toLowerCase() != updated.username.toLowerCase() &&
-          a.studentCode.toLowerCase() == codeLower,
-    );
-    if (duplicateCode) {
-      return const ActionResult(
-        success: false,
-        message: 'Mã nhân sự / SV bị trùng với tài khoản khác.',
-      );
-    }
-
-    all[idx] = updated;
-    await _saveAccounts(all);
-    return const ActionResult(
-      success: true,
-      message: 'Đã cập nhật thông tin tài khoản.',
-    );
   }
 
   Future<ActionResult> setAccountLock({
@@ -324,92 +382,52 @@ class AuthStorageService {
     required bool lock,
     String? reason,
   }) async {
-    if (lock &&
-        targetUsername.toLowerCase() == currentAdminUsername.toLowerCase()) {
-      return const ActionResult(
+    try {
+      final encoded = Uri.encodeComponent(targetUsername.trim());
+      final res = await _request(
+        'PUT',
+        '/api/users/$encoded/lock',
+        body: {
+          'lock': lock,
+          'reason': reason?.trim(),
+          'currentAdminUsername': currentAdminUsername,
+        },
+      );
+      return _parseActionResult(
+        res,
+        fallbackSuccess: lock
+            ? 'Đã khóa tài khoản $targetUsername.'
+            : 'Đã mở khóa tài khoản $targetUsername.',
+        fallbackError: 'Không thể thay đổi trạng thái khóa tài khoản.',
+      );
+    } catch (_) {
+      return ActionResult(
         success: false,
-        message: 'Không thể tự khóa tài khoản đang đăng nhập.',
+        message: await _connectionErrorMessage(),
       );
     }
-
-    final all = await getAllAccounts(includeDeleted: true);
-    final idx = all.indexWhere(
-      (a) => a.username.toLowerCase() == targetUsername.toLowerCase(),
-    );
-    if (idx == -1) {
-      return const ActionResult(
-        success: false,
-        message: 'Không tìm thấy tài khoản.',
-      );
-    }
-
-    all[idx] = lock
-        ? all[idx].copyWith(isLocked: true, lockReason: reason?.trim())
-        : all[idx].copyWith(isLocked: false, clearLockReason: true);
-    await _saveAccounts(all);
-
-    return ActionResult(
-      success: true,
-      message: lock
-          ? 'Đã khóa tài khoản $targetUsername.'
-          : 'Đã mở khóa tài khoản $targetUsername.',
-    );
   }
 
   Future<ActionResult> deleteAccountSafely({
     required String targetUsername,
     required String currentAdminUsername,
   }) async {
-    if (targetUsername.toLowerCase() == currentAdminUsername.toLowerCase()) {
-      return const ActionResult(
-        success: false,
-        message: 'Không thể tự xóa tài khoản đang đăng nhập.',
+    try {
+      final encoded = Uri.encodeComponent(targetUsername.trim());
+      final res = await _request(
+        'DELETE',
+        '/api/users/$encoded',
+        query: {'currentAdminUsername': currentAdminUsername},
       );
-    }
-
-    final all = await getAllAccounts(includeDeleted: true);
-    final idx = all.indexWhere(
-      (a) => a.username.toLowerCase() == targetUsername.toLowerCase(),
-    );
-    if (idx == -1) {
-      return const ActionResult(
-        success: false,
-        message: 'Không tìm thấy tài khoản.',
+      return _parseActionResult(
+        res,
+        fallbackSuccess: 'Đã xóa tài khoản.',
+        fallbackError: 'Không thể xóa tài khoản.',
       );
-    }
-
-    final target = all[idx];
-    if (target.isAdmin) {
-      final activeAdmins =
-          all.where((a) => a.isAdmin && !a.isDeleted && !a.isLocked).length;
-      if (activeAdmins <= 1 && !target.isLocked) {
-        return const ActionResult(
-          success: false,
-          message: 'Phải giữ lại ít nhất 1 tài khoản Admin đang hoạt động.',
-        );
-      }
-    }
-
-    final history = await getAttendanceRecords(username: target.username);
-    if (history.isNotEmpty) {
-      all[idx] = target.copyWith(
-        isDeleted: true,
-        isLocked: true,
-        lockReason: 'Tài khoản đã bị xóa',
-        clearFaceData: true,
-      );
-      await _saveAccounts(all);
+    } catch (_) {
       return ActionResult(
-        success: true,
-        message:
-            'Đã xóa tài khoản ${target.fullName} (giữ lại ${history.length} bản ghi lịch sử để không sai bảng lương).',
-      );
-    } else {
-      all.removeAt(idx);
-      await _saveAccounts(all);
-      return ActionResult(
-        success: true,
-        message: 'Đã xóa vĩnh viễn tài khoản ${target.fullName}.',
+        success: false,
+        message: await _connectionErrorMessage(),
       );
     }
   }
@@ -417,43 +435,47 @@ class AuthStorageService {
   // ==================== CHẤM CÔNG (KIOSK CHECK-IN / CHECK-OUT) ====================
 
   Future<void> addAttendanceRecord(AttendanceRecord record) async {
-    final prefs = await SharedPreferences.getInstance();
-    final list = await getAttendanceRecords();
-    list.insert(0, record);
-    await prefs.setString(
-      _keyAttendanceList,
-      jsonEncode(list.map((e) => e.toJson()).toList()),
+    final res = await _request(
+      'POST',
+      '/api/attendance',
+      body: record.toJson(),
     );
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('Lưu chấm công thất bại (HTTP ${res.statusCode}).');
+    }
   }
 
   Future<void> updateAttendanceRecord(AttendanceRecord updated) async {
-    final prefs = await SharedPreferences.getInstance();
-    final list = await getAttendanceRecords();
-    final idx = list.indexWhere((r) => r.id == updated.id);
-    if (idx != -1) {
-      list[idx] = updated;
-      await prefs.setString(
-        _keyAttendanceList,
-        jsonEncode(list.map((e) => e.toJson()).toList()),
-      );
+    final encoded = Uri.encodeComponent(updated.id);
+    final res = await _request(
+      'PUT',
+      '/api/attendance/$encoded',
+      body: updated.toJson(),
+    );
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('Cập nhật chấm công thất bại (HTTP ${res.statusCode}).');
     }
   }
 
   Future<List<AttendanceRecord>> getAttendanceRecords({String? username}) async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_keyAttendanceList);
-    if (raw == null) return [];
-
     try {
-      final decoded = jsonDecode(raw) as List<dynamic>;
-      final all = decoded
-          .map((e) => AttendanceRecord.fromJson(e as Map<String, dynamic>))
-          .toList();
-      if (username == null) return all;
-      return all.where((r) => r.username == username).toList();
-    } catch (_) {
-      return [];
-    }
+      final res = await _request(
+        'GET',
+        '/api/attendance',
+        query: username != null ? {'username': username} : null,
+      );
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body) as List<dynamic>;
+        return decoded
+            .map(
+              (e) => AttendanceRecord.fromJson(
+                Map<String, dynamic>.from(e as Map),
+              ),
+            )
+            .toList();
+      }
+    } catch (_) {}
+    return [];
   }
 
   bool _isSameDay(DateTime a, DateTime b) =>
@@ -490,9 +512,14 @@ class AuthStorageService {
   // ==================== KHÓA KỲ CÔNG, ĐƠN CHỈNH SỬA & CẤU HÌNH LƯƠNG ====================
 
   Future<Set<String>> getLockedPeriods() async {
-    final prefs = await SharedPreferences.getInstance();
-    final list = prefs.getStringList(_keyLockedPeriods) ?? [];
-    return list.toSet();
+    try {
+      final res = await _request('GET', '/api/payroll/locks');
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body) as List<dynamic>;
+        return decoded.map((e) => e.toString()).toSet();
+      }
+    } catch (_) {}
+    return {};
   }
 
   Future<bool> isPeriodLocked(String periodKey) async {
@@ -505,58 +532,59 @@ class AuthStorageService {
   }
 
   Future<void> setPeriodLocked(String periodKey, bool lock) async {
-    final prefs = await SharedPreferences.getInstance();
-    final locked = await getLockedPeriods();
-    if (lock) {
-      locked.add(periodKey);
-    } else {
-      locked.remove(periodKey);
-    }
-    await prefs.setStringList(_keyLockedPeriods, locked.toList());
+    await _request(
+      'POST',
+      '/api/payroll/locks',
+      body: {'periodKey': periodKey, 'lock': lock},
+    );
   }
 
   Future<PayrollConfig> getPayrollConfig() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_keyPayrollConfig);
-    if (raw == null) return const PayrollConfig();
     try {
-      return PayrollConfig.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-    } catch (_) {
-      return const PayrollConfig();
-    }
+      final res = await _request('GET', '/api/payroll/config');
+      if (res.statusCode == 200 && res.body.isNotEmpty) {
+        return PayrollConfig.fromJson(
+          Map<String, dynamic>.from(jsonDecode(res.body) as Map),
+        );
+      }
+    } catch (_) {}
+    return const PayrollConfig();
   }
 
   Future<void> savePayrollConfig(PayrollConfig config) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyPayrollConfig, jsonEncode(config.toJson()));
+    await _request(
+      'PUT',
+      '/api/payroll/config',
+      body: config.toJson(),
+    );
   }
 
   Future<List<AttendanceEditRequest>> getEditRequests() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_keyEditRequests);
-    if (raw == null) return [];
     try {
-      final decoded = jsonDecode(raw) as List<dynamic>;
-      return decoded
-          .map(
-            (e) => AttendanceEditRequest.fromJson(
-              Map<String, dynamic>.from(e as Map),
-            ),
-          )
-          .toList();
-    } catch (_) {
-      return [];
-    }
+      final res = await _request('GET', '/api/payroll/edit-requests');
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body) as List<dynamic>;
+        return decoded
+            .map(
+              (e) => AttendanceEditRequest.fromJson(
+                Map<String, dynamic>.from(e as Map),
+              ),
+            )
+            .toList();
+      }
+    } catch (_) {}
+    return [];
   }
 
   Future<void> submitEditRequest(AttendanceEditRequest request) async {
-    final prefs = await SharedPreferences.getInstance();
-    final list = await getEditRequests();
-    list.insert(0, request);
-    await prefs.setString(
-      _keyEditRequests,
-      jsonEncode(list.map((e) => e.toJson()).toList()),
+    final res = await _request(
+      'POST',
+      '/api/payroll/edit-requests',
+      body: request.toJson(),
     );
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('Gửi đơn chỉnh sửa thất bại (HTTP ${res.statusCode}).');
+    }
   }
 
   Future<ActionResult> reviewEditRequest({
@@ -564,57 +592,28 @@ class AuthStorageService {
     required bool approve,
     String? adminNote,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-    final list = await getEditRequests();
-    final idx = list.indexWhere((r) => r.id == requestId);
-    if (idx == -1) {
-      return const ActionResult(
+    try {
+      final encoded = Uri.encodeComponent(requestId);
+      final res = await _request(
+        'PUT',
+        '/api/payroll/edit-requests/$encoded/review',
+        body: {
+          'approve': approve,
+          'adminNote': adminNote?.trim(),
+        },
+      );
+      return _parseActionResult(
+        res,
+        fallbackSuccess: approve
+            ? 'Đã duyệt đơn và cập nhật thời gian chấm công!'
+            : 'Đã từ chối đơn chỉnh sửa.',
+        fallbackError: 'Không thể xử lý đơn chỉnh sửa.',
+      );
+    } catch (_) {
+      return ActionResult(
         success: false,
-        message: 'Không tìm thấy đơn chỉnh sửa.',
+        message: await _connectionErrorMessage(),
       );
     }
-
-    final req = list[idx];
-    if (req.status != EditRequestStatus.pending) {
-      return const ActionResult(
-        success: false,
-        message: 'Đơn này đã được xử lý trước đó.',
-      );
-    }
-
-    list[idx] = req.copyWith(
-      status: approve ? EditRequestStatus.approved : EditRequestStatus.rejected,
-      adminNote: adminNote?.trim(),
-      reviewedAt: DateTime.now(),
-    );
-
-    if (approve) {
-      final records = await getAttendanceRecords();
-      final rIdx = records.indexWhere((r) => r.id == req.recordId);
-      if (rIdx != -1) {
-        records[rIdx] = records[rIdx].copyWith(
-          timestamp: req.requestedCheckIn,
-          checkOutTime: req.requestedCheckOut,
-          isManualEdited: true,
-          note: 'Admin duyệt đơn: ${req.reason}',
-        );
-        await prefs.setString(
-          _keyAttendanceList,
-          jsonEncode(records.map((e) => e.toJson()).toList()),
-        );
-      }
-    }
-
-    await prefs.setString(
-      _keyEditRequests,
-      jsonEncode(list.map((e) => e.toJson()).toList()),
-    );
-
-    return ActionResult(
-      success: true,
-      message: approve
-          ? 'Đã duyệt đơn và cập nhật thời gian chấm công!'
-          : 'Đã từ chối đơn chỉnh sửa.',
-    );
   }
 }

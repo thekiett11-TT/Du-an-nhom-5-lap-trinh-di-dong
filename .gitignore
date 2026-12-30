@@ -47,8 +47,11 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Gradle & Spring Boot build outputs
+# Gradle, Spring Boot & ASP.NET Core build outputs
 .gradle/
 android/.gradle/
 android/app/build/
 backend/target/
+backend/**/bin/
+backend/**/obj/
+backend/.vs/
