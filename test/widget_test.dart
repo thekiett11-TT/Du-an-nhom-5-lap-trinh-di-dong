@@ -2,6 +2,7 @@ import 'package:demo_app_diem_danh/main.dart';
 import 'package:demo_app_diem_danh/models/user_account.dart';
 import 'package:demo_app_diem_danh/services/face_recognition_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -59,5 +60,29 @@ void main() {
     expect(find.text('Máy Chấm Công Face ID'), findsOneWidget);
     expect(find.text('Đăng nhập'), findsOneWidget);
     expect(find.text('admin / 123456'), findsOneWidget);
+  });
+
+  testWidgets('Server config dialog closes cleanly without framework assertion',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+
+    await tester.pumpWidget(const DiemDanhApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.textContaining('Backend:'));
+    await tester.pumpAndSettle();
+
+    final dialogField = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextField),
+    );
+    await tester.tap(dialogField);
+    await tester.enterText(dialogField, 'http://192.168.10.114:5000');
+    await tester.pump();
+
+    await tester.tap(find.text('Lưu & kiểm tra'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('192.168.10.114'), findsOneWidget);
   });
 }

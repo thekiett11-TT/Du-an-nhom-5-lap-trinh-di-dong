@@ -46,58 +46,10 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _showServerConfigDialog() async {
-    final controller = TextEditingController(text: _serverUrl);
     final saved = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Cấu hình Backend API'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: controller,
-              decoration: const InputDecoration(
-                labelText: 'Base URL',
-                hintText: 'http://10.0.2.2:5000',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                ActionChip(
-                  label: const Text('Emulator (10.0.2.2)'),
-                  onPressed: () => controller.text = 'http://10.0.2.2:5000',
-                ),
-                ActionChip(
-                  label: const Text('LAN (192.168.10.114)'),
-                  onPressed: () =>
-                      controller.text = 'http://192.168.10.114:5000',
-                ),
-                ActionChip(
-                  label: const Text('Windows (127.0.0.1)'),
-                  onPressed: () => controller.text = 'http://127.0.0.1:5000',
-                ),
-              ],
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Hủy'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            child: const Text('Lưu & kiểm tra'),
-          ),
-        ],
-      ),
+      builder: (_) => _ServerConfigDialog(initialUrl: _serverUrl),
     );
-    controller.dispose();
     if (saved == null) return;
     await _storage.setBaseUrl(saved);
     await _loadAccounts();
@@ -370,6 +322,82 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ServerConfigDialog extends StatefulWidget {
+  final String initialUrl;
+
+  const _ServerConfigDialog({required this.initialUrl});
+
+  @override
+  State<_ServerConfigDialog> createState() => _ServerConfigDialogState();
+}
+
+class _ServerConfigDialogState extends State<_ServerConfigDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialUrl);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Cấu hình Backend API'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _controller,
+            decoration: const InputDecoration(
+              labelText: 'Base URL',
+              hintText: 'http://10.0.2.2:5000',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              ActionChip(
+                label: const Text('Emulator (10.0.2.2)'),
+                onPressed: () => _controller.text = 'http://10.0.2.2:5000',
+              ),
+              ActionChip(
+                label: const Text('LAN (192.168.10.114)'),
+                onPressed: () =>
+                    _controller.text = 'http://192.168.10.114:5000',
+              ),
+              ActionChip(
+                label: const Text('Windows (127.0.0.1)'),
+                onPressed: () => _controller.text = 'http://127.0.0.1:5000',
+              ),
+            ],
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Hủy'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: const Text('Lưu & kiểm tra'),
+        ),
+      ],
     );
   }
 }
